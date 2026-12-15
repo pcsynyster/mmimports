@@ -4,6 +4,7 @@ const PADRAO = {
   agenda: [],
   produtos: [],
   dividas: [],
+  vendas: [],
   config: {
     apelido: 'magnata',
     dono: 'Manoel Martins',
@@ -117,6 +118,8 @@ function linkWhats(fone, texto) {
 const acharDivida = id => db.dividas.find(d => d.id === id);
 const acharParcela = (id, n) => acharDivida(id)?.parcelas.find(p => p.n === Number(n));
 const acharProduto = id => db.produtos.find(p => p.id === id);
+const acharVenda = id => db.vendas.find(v => v.id === id);
+const FORMAS = ['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito'];
 const pendentes = d => d.parcelas.filter(p => !p.pago).sort((a, b) => a.venc.localeCompare(b.venc));
 const restante = d => soma(pendentes(d).map(p => p.valor));
 
@@ -467,18 +470,25 @@ function renderCobrancas() {
   });
   const abertas = todas.filter(x => !x.quitada);
   const nAtras = todas.filter(x => x.atrasada).length;
+  const mes = h.slice(0, 7);
+  const vHoje = db.vendas.filter(v => v.data === h);
+  const vMes = db.vendas.filter(v => v.data.startsWith(mes));
 
   $('#view-cobrancas').innerHTML = `
-    <div class="stats">
+    ${filtroCob === 'avista' ? `<div class="stats">
+      ${stat('Vendido hoje', brl(soma(vHoje.map(v => v.valor))), `${vHoje.length} ${vHoje.length === 1 ? 'venda' : 'vendas'}`, 'destaque')}
+      ${stat('Vendido no mês', brl(soma(vMes.map(v => v.valor))), `${vMes.length} ${vMes.length === 1 ? 'venda' : 'vendas'}`)}
+    </div>` : `<div class="stats">
       ${stat('Total a receber', brl(soma(abertas.map(x => restante(x.d)))), `${abertas.length} ${abertas.length === 1 ? 'venda' : 'vendas'} em aberto`, 'destaque')}
       ${stat('Em atraso', brl(soma(cobrancas().filter(x => x.status === 'atraso').map(x => x.p.valor))), `${nAtras} ${nAtras === 1 ? 'cliente' : 'clientes'}`, nAtras ? 'alerta' : '')}
-    </div>
+    </div>`}
     <div class="chips">
       <button class="chip ${filtroCob === 'aberto' ? 'on' : ''}" data-acao="filtroCob" data-f="aberto">Em aberto</button>
       <button class="chip ${filtroCob === 'atrasadas' ? 'on' : ''}" data-acao="filtroCob" data-f="atrasadas">Atrasadas${nAtras ? `<b>${nAtras}</b>` : ''}</button>
       <button class="chip ${filtroCob === 'quitadas' ? 'on' : ''}" data-acao="filtroCob" data-f="quitadas">Quitadas</button>
+      <button class="chip ${filtroCob === 'avista' ? 'on' : ''}" data-acao="filtroCob" data-f="avista">À vista</button>
     </div>
-    <div class="busca">${ICONE.busca}<input id="buscaCob" type="search" placeholder="Buscar cliente" value="${esc(buscaCob)}"></div>
+    <div class="busca">${ICONE.busca}<input id="buscaCob" type="search" placeholder="${filtroCob === 'avista' ? 'Buscar venda' : 'Buscar cliente'}" value="${esc(buscaCob)}"></div>
     <div id="listaCob"></div>
   `;
   $('#buscaCob').addEventListener('input', e => { buscaCob = e.target.value; renderListaCob(todas); });
@@ -487,6 +497,7 @@ function renderCobrancas() {
 
 function renderListaCob(todas) {
   const q = normalizar(buscaCob);
+  if (filtroCob === 'avista') return renderListaVendas(q);
   const lista = todas
     .filter(x => filtroCob === 'quitadas' ? x.quitada : filtroCob === 'atrasadas' ? x.atrasada : !x.quitada)
     .filter(x => !q || normalizar(x.d.cliente + ' ' + (x.d.descricao || '')).includes(q))
@@ -504,6 +515,93 @@ function renderListaCob(todas) {
       <div class="linha pequeno"><span class="mudo">${pagas}/${d.parcelas.length} parcelas pagas</span>${pend[0] ? tagVenc(pend[0].venc) : '<span class="tag tag-ok">Quitado</span>'}</div>
     </article>`;
   }).join('') : vazio(msgs[filtroCob]);
+}
+
+function renderListaVendas(q) {
+  const lista = db.vendas
+    .filter(v => !q || normalizar((v.cliente || '') + ' ' + v.descricao + ' ' + v.forma).includes(q))
+    .sort((a, b) => (b.data + b.criadoEm).localeCompare(a.data + a.criadoEm));
+  let dataAtual = '';
+  $('#listaCob').innerHTML = lista.length ? lista.map(v => {
+    const cab = v.data !== dataAtual ? `<p class="grupo-data">${tituloDia(v.data)}</p>` : '';
+    dataAtual = v.data;
+    return `${cab}<article class="card div" data-acao="editarVenda" data-id="${v.id}">
+      <div class="linha"><strong>${esc(v.descricao)}</strong><span class="valor">${brl(v.valor)}</span></div>
+      <p class="mudo">${v.cliente ? esc(v.cliente) + ' · ' : ''}${v.qtd > 1 ? v.qtd + ' un. · ' : ''}${esc(v.forma)}</p>
+      <div class="tags"><span class="tag tag-ok">Pago</span></div>
+    </article>`;
+  }).join('') : vazio('Nenhuma venda à vista registrada. Toque no + para lançar.');
+}
+
+function formVenda(id) {
+  refrescarSheet = null;
+  const v = id ? acharVenda(id) : null;
+  const opts = db.produtos.filter(p => p.qtd > 0).sort((a, b) => a.nome.localeCompare(b.nome))
+    .map(p => `<option value="${p.id}">${esc(p.nome)} (${p.qtd} un.)</option>`).join('');
+  const prodVenda = v?.produtoId ? acharProduto(v.produtoId) : null;
+  abrirSheet(v ? 'Editar venda à vista' : 'Venda à vista', `
+    <form id="fVenda" class="form">
+      ${!v && opts ? `<div class="grid2">
+        <label>Produto do estoque<select name="produto"><option value="">Nenhum</option>${opts}</select></label>
+        <label>Qtd<input name="qtdProd" type="number" min="1" value="1"></label>
+      </div>` : ''}
+      ${v && prodVenda ? `<p class="ajuda">Produto do estoque: <b>${esc(prodVenda.nome)}</b> (${v.qtd} un.)</p>` : ''}
+      <label>O que vendeu<input name="descricao" required value="${esc(v?.descricao)}" placeholder="Ex: AirPods Pro 2"></label>
+      <div class="grid2">
+        <label>Valor recebido<input name="valor" inputmode="decimal" required value="${v ? fmtNum(v.valor) : ''}" placeholder="0,00"></label>
+        <label>Data<input name="data" type="date" required value="${v?.data || hoje()}"></label>
+      </div>
+      <label>Forma de pagamento<select name="forma">${FORMAS.map(f => `<option ${(v?.forma || 'Pix') === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+      <label>Cliente (opcional)<input name="cliente" value="${esc(v?.cliente)}" placeholder="Nome do cliente"></label>
+      ${!v && opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
+      <button class="btn btn-primary btn-bloco">${v ? 'Salvar alterações' : 'Registrar venda'}</button>
+      ${v ? `<button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirVenda" data-id="${v.id}">${ICONE.lixo}Excluir venda</button>` : ''}
+    </form>`, s => {
+    const f = $('#fVenda', s);
+    const preencher = () => {
+      const p = acharProduto(f.produto.value);
+      if (!p) return;
+      f.descricao.value = p.nome;
+      f.valor.value = fmtNum(p.venda * (parseInt(f.qtdProd.value) || 1));
+    };
+    if (f.produto) {
+      f.produto.addEventListener('change', preencher);
+      f.qtdProd.addEventListener('input', preencher);
+    }
+    f.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const valor = dinheiro(f.valor.value);
+      if (valor <= 0) return toast('Informe o valor recebido');
+      const dados = { descricao: f.descricao.value.trim(), valor, data: f.data.value, forma: f.forma.value, cliente: f.cliente.value.trim() };
+      if (v) {
+        Object.assign(v, dados);
+      } else {
+        const nova = { id: uid(), criadoEm: new Date().toISOString(), qtd: 1, ...dados };
+        const prod = f.produto ? acharProduto(f.produto.value) : null;
+        if (prod) {
+          const q = parseInt(f.qtdProd.value) || 1;
+          prod.qtd = Math.max(0, prod.qtd - q);
+          nova.produtoId = prod.id;
+          nova.qtd = q;
+        }
+        db.vendas.unshift(nova);
+      }
+      salvar();
+      fecharSheet();
+      filtroCob = 'avista';
+      irPara('cobrancas');
+      toast(v ? 'Venda atualizada' : 'Venda registrada');
+    });
+  });
+}
+
+function menuVenda() {
+  refrescarSheet = null;
+  abrirSheet('Nova venda', `
+    <div class="menu-novo">
+      <button data-acao="novaVenda">${ICONE.check}<span><strong>Venda à vista</strong><small>Cliente já pagou</small></span></button>
+      <button data-acao="novaDivida">${ICONE.dinheiro}<span><strong>Venda a prazo</strong><small>Cliente vai pagar depois</small></span></button>
+    </div>`);
 }
 
 function formDivida() {
@@ -674,7 +772,7 @@ function abrirAjustes() {
       <div class="backup-card ${backupAtrasado() ? 'pendente' : ''}">
         <span class="mudo">Último backup</span>
         <strong>${ult ? `${fmtData(iso(ult))} às ${ult.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Nenhum backup feito ainda'}</strong>
-        <small class="mudo">${db.dividas.length} vendas a prazo · ${db.produtos.length} produtos · ${db.agenda.length} compromissos</small>
+        <small class="mudo">${db.dividas.length} vendas a prazo · ${db.vendas.length} à vista · ${db.produtos.length} produtos · ${db.agenda.length} compromissos</small>
       </div>
       <button type="button" class="btn btn-primary btn-bloco" data-acao="exportar">${ICONE.baixar}Salvar backup</button>
       <label class="btn btn-sec btn-bloco">${ICONE.subir}Restaurar backup<input type="file" accept=".json,application/json,text/plain" id="arqBackup" hidden></label>
@@ -715,7 +813,7 @@ function abrirAjustes() {
         try {
           const dados = JSON.parse(leitor.result);
           if (!Array.isArray(dados.dividas) || !Array.isArray(dados.produtos)) throw new Error();
-          if (!confirm(`Restaurar este backup?\n\n${dados.dividas.length} vendas a prazo, ${dados.produtos.length} produtos e ${(dados.agenda || []).length} compromissos.\n\nOs dados atuais deste aparelho serão substituídos.`)) return;
+          if (!confirm(`Restaurar este backup?\n\n${dados.dividas.length} vendas a prazo, ${(dados.vendas || []).length} à vista, ${dados.produtos.length} produtos e ${(dados.agenda || []).length} compromissos.\n\nOs dados atuais deste aparelho serão substituídos.`)) return;
           db = { ...structuredClone(PADRAO), ...dados, config: { ...PADRAO.config, ...dados.config } };
           salvar();
           fecharSheet();
@@ -736,7 +834,7 @@ function ultimoBackup() {
 }
 
 function backupAtrasado() {
-  const temDados = db.dividas.length || db.produtos.length || db.agenda.length;
+  const temDados = db.dividas.length || db.vendas.length || db.produtos.length || db.agenda.length;
   const ult = ultimoBackup();
   return temDados && (!ult || Date.now() - ult.getTime() > 7 * 86400000);
 }
@@ -775,6 +873,7 @@ function menuNovo() {
   refrescarSheet = null;
   abrirSheet('Adicionar', `
     <div class="menu-novo">
+      <button data-acao="novaVenda">${ICONE.check}<span><strong>Venda à vista</strong><small>Cliente já pagou</small></span></button>
       <button data-acao="novaDivida">${ICONE.dinheiro}<span><strong>Venda a prazo</strong><small>Cliente que vai pagar depois</small></span></button>
       <button data-acao="novoProd">${ICONE.caixa}<span><strong>Produto</strong><small>Cadastrar no estoque</small></span></button>
       <button data-acao="novoComp">${ICONE.agenda}<span><strong>Compromisso</strong><small>Marcar na agenda</small></span></button>
@@ -782,7 +881,7 @@ function menuNovo() {
 }
 
 $('#fab').addEventListener('click', () => {
-  ({ inicio: menuNovo, agenda: () => formCompromisso(), estoque: () => formProduto(), cobrancas: () => formDivida() })[viewAtual]();
+  ({ inicio: menuNovo, agenda: () => formCompromisso(), estoque: () => formProduto(), cobrancas: () => (filtroCob === 'avista' ? formVenda() : menuVenda()) })[viewAtual]();
 });
 
 /* Sheet e toast */
@@ -820,6 +919,19 @@ const acoes = {
   ajustes: () => abrirAjustes(),
   exportar: () => exportar(),
   novaDivida: () => formDivida(),
+  novaVenda: () => formVenda(),
+  editarVenda: ds => formVenda(ds.id),
+  excluirVenda: ds => {
+    const v = acharVenda(ds.id);
+    if (!v || !confirm(`Excluir a venda de ${v.descricao}?${v.produtoId ? ' A quantidade volta para o estoque.' : ''}`)) return;
+    const prod = v.produtoId ? acharProduto(v.produtoId) : null;
+    if (prod) prod.qtd += v.qtd || 1;
+    db.vendas = db.vendas.filter(x => x.id !== ds.id);
+    salvar();
+    fecharSheet();
+    render();
+    toast('Venda excluída');
+  },
   novoProd: () => formProduto(),
   novoComp: () => formCompromisso(),
   abrirDivida: ds => abrirDivida(ds.id),

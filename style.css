@@ -320,6 +320,8 @@ main { max-width: 720px; margin: 0 auto; padding: 0 16px; }
 .menu-novo button > svg { width: 24px; height: 24px; color: var(--verm2); }
 .menu-novo small { display: block; color: var(--mudo); font-size: .8rem; margin-top: 2px; }
 
+.grupo-data { font-size: .8rem; font-weight: 600; color: var(--mudo); margin: 14px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+
 /* Backup */
 .backup-card {
   display: grid; gap: 4px; padding: 14px; border-radius: var(--raio);
