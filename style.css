@@ -83,7 +83,8 @@ main { max-width: 720px; margin: 0 auto; padding: 0 16px; }
 
 /* Cards e seções */
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 22px; }
-.stats3 { grid-template-columns: 1fr 1fr 1.4fr; }
+.stats3 { grid-template-columns: 1fr 1fr; }
+.stats3 .stat:last-child { grid-column: 1 / -1; }
 .stat {
   background: var(--sup); border: 1px solid var(--borda); border-radius: var(--raio);
   padding: 14px; min-width: 0;
@@ -352,4 +353,5 @@ main { max-width: 720px; margin: 0 auto; padding: 0 16px; }
 @media (min-width: 720px) {
   .stats { grid-template-columns: repeat(4, 1fr); }
   .stats3 { grid-template-columns: 1fr 1fr 1.4fr; }
+  .stats3 .stat:last-child { grid-column: auto; }
 }

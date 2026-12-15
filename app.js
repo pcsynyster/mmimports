@@ -6,7 +6,6 @@ const PADRAO = {
   dividas: [],
   config: {
     apelido: 'magnata',
-    voz: true,
     pix: '',
     msgHoje: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Passando para lembrar que hoje ({data}) vence a parcela {parcela} no valor de {valor}, referente a {descricao}.{pix} Qualquer dúvida, estou à disposição.',
     msgAtraso: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Consta em aberto a parcela {parcela} no valor de {valor}, que venceu em {data}, referente a {descricao}.{pix} Consegue me dar uma posição?',
@@ -143,54 +142,6 @@ function mensagem(d, p) {
     .replaceAll('{pix}', pix);
 }
 
-/* Voz */
-const AUDIOS = { 'Bom dia': 'assets/voz/bom-dia.mp3', 'Boa tarde': 'assets/voz/boa-tarde.mp3', 'Boa noite': 'assets/voz/boa-noite.mp3' };
-const audioPronto = {};
-Object.entries(AUDIOS).forEach(([k, src]) => {
-  const a = new Audio();
-  a.preload = 'auto';
-  a.addEventListener('canplaythrough', () => { audioPronto[k] = a; }, { once: true });
-  a.src = src;
-});
-
-function melhorVoz() {
-  const vozes = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('pt'));
-  const nota = v => {
-    let n = 0;
-    if (/br/i.test(v.lang)) n += 10;
-    if (/natural|online|neural/i.test(v.name)) n += 8;
-    if (/premium|enhanced|aprimorad|melhorad/i.test(v.name)) n += 7;
-    if (/google/i.test(v.name)) n += 6;
-    if (/antonio|felipe|daniel|ricardo|thiago|humberto/i.test(v.name)) n += 3;
-    if (!v.localService) n += 1;
-    return n;
-  };
-  return vozes.sort((a, b) => nota(b) - nota(a))[0];
-}
-
-function falar(texto) {
-  if (!('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance(texto);
-  u.lang = 'pt-BR';
-  u.rate = 1.02;
-  u.pitch = 1;
-  const v = melhorVoz();
-  if (v) u.voice = v;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
-}
-
-function saudarComVoz() {
-  const s = saudacao();
-  const audio = db.config.apelido.toLowerCase() === 'magnata' && audioPronto[s];
-  if (audio) {
-    audio.currentTime = 0;
-    audio.play().catch(() => falar(`${s}, ${db.config.apelido}!`));
-  } else {
-    falar(`${s}, ${db.config.apelido}!`);
-  }
-}
-
 function textoResumo() {
   const c = cobrancas();
   const n = c.filter(x => x.status === 'hoje').length;
@@ -210,7 +161,6 @@ function mostrarSplash() {
 }
 
 $('#btnEntrar').addEventListener('click', () => {
-  if (db.config.voz) saudarComVoz();
   $('#splash').classList.add('saindo');
   setTimeout(() => { $('#splash').hidden = true; }, 450);
 });
@@ -730,8 +680,6 @@ function abrirAjustes() {
     <form id="fAj" class="form">
       <p class="rotulo">Saudação</p>
       <label>Como o app te chama<input name="apelido" required value="${esc(c.apelido)}"></label>
-      <label class="switch"><input type="checkbox" name="voz" ${c.voz ? 'checked' : ''}><span>Falar a saudação ao abrir</span></label>
-      <button type="button" class="btn btn-sec" data-acao="testarVoz">${ICONE.som}Testar voz</button>
 
       <p class="rotulo">Cobranças</p>
       <label>Chave Pix (vai junto na mensagem)<input name="pix" value="${esc(c.pix)}" placeholder="CPF, telefone, e-mail ou aleatória"></label>
@@ -753,7 +701,6 @@ function abrirAjustes() {
       const f = ev.target;
       Object.assign(db.config, {
         apelido: f.apelido.value.trim() || 'magnata',
-        voz: f.voz.checked,
         pix: f.pix.value.trim(),
         msgHoje: f.msgHoje.value.trim() || PADRAO.config.msgHoje,
         msgAtraso: f.msgAtraso.value.trim() || PADRAO.config.msgAtraso,
@@ -843,7 +790,6 @@ const acoes = {
   ir: ds => irPara(ds.view),
   fecharSheet: () => fecharSheet(),
   ajustes: () => abrirAjustes(),
-  testarVoz: () => falar(`${saudacao()}, ${$('#fAj [name=apelido]')?.value || db.config.apelido}!`),
   exportar: () => exportar(),
   novaDivida: () => formDivida(),
   novoProd: () => formProduto(),
@@ -952,13 +898,13 @@ document.addEventListener('visibilitychange', () => {
   render();
 });
 
-if ('speechSynthesis' in window) {
-  speechSynthesis.getVoices();
-  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
-}
-
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const tinhaSw = !!navigator.serviceWorker.controller;
+  let recarregou = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (tinhaSw && !recarregou) { recarregou = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 }
 
 render();
