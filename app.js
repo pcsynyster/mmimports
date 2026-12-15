@@ -1,0 +1,909 @@
+const CHAVE = 'mm_imports_v1';
+
+const PADRAO = {
+  agenda: [],
+  produtos: [],
+  dividas: [],
+  config: {
+    apelido: 'magnata',
+    voz: true,
+    pix: '',
+    msgHoje: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Passando para lembrar que hoje ({data}) vence a parcela {parcela} no valor de {valor}, referente a {descricao}.{pix} Qualquer dúvida, estou à disposição.',
+    msgAtraso: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Consta em aberto a parcela {parcela} no valor de {valor}, que venceu em {data}, referente a {descricao}.{pix} Consegue me dar uma posição?',
+    msgLembrete: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Só lembrando que a parcela {parcela} no valor de {valor}, referente a {descricao}, vence em {data}.{pix}'
+  }
+};
+
+const ICONE = {
+  zap: '<svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-12.5 7.4L3 21l2.1-5.4A8.4 8.4 0 1 1 21 11.5z"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  mais: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  menos: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
+  lixo: '<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+  lapis: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  busca: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  fechar: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  som: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  agenda: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
+  caixa: '<svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>',
+  dinheiro: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10h.01M18 15h.01"/></svg>',
+  foto: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>'
+};
+
+let db = carregar();
+let viewAtual = 'inicio';
+let diaSel = hoje();
+let filtroCob = 'aberto';
+let buscaEst = '';
+let catEst = '';
+let buscaCob = '';
+let refrescarSheet = null;
+let saiuEm = 0;
+
+function carregar() {
+  try {
+    const d = JSON.parse(localStorage.getItem(CHAVE));
+    if (d) return { ...structuredClone(PADRAO), ...d, config: { ...PADRAO.config, ...d.config } };
+  } catch (e) {}
+  return structuredClone(PADRAO);
+}
+
+function salvar() {
+  try { localStorage.setItem(CHAVE, JSON.stringify(db)); }
+  catch (e) { toast('Memória do aparelho cheia. Remova algumas fotos.'); }
+}
+
+/* Utilitários */
+const $ = (s, el = document) => el.querySelector(s);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const soma = arr => arr.reduce((s, v) => s + (Number(v) || 0), 0);
+const brl = v => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmtNum = v => (Number(v) || 0).toFixed(2).replace('.', ',');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const normalizar = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1);
+const primeiroNome = s => String(s || '').trim().split(/\s+/)[0];
+const iniciais = s => String(s || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0]).join('').toUpperCase();
+
+function iso(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function hoje() { return iso(new Date()); }
+function parseISO(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }
+function addDias(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function somarMeses(s, k) {
+  const d = parseISO(s);
+  const dia = d.getDate();
+  const ultimo = new Date(d.getFullYear(), d.getMonth() + k + 1, 0).getDate();
+  return iso(new Date(d.getFullYear(), d.getMonth() + k, Math.min(dia, ultimo)));
+}
+const fmtData = s => parseISO(s).toLocaleDateString('pt-BR');
+const fmtCurta = s => parseISO(s).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+const diasEntre = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 86400000);
+
+function dinheiro(s) {
+  s = String(s || '').replace(/[^\d.,-]/g, '').trim();
+  if (!s) return 0;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  return Math.round((Number(s) || 0) * 100) / 100;
+}
+
+function saudacao() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+}
+
+function linkWhats(fone, texto) {
+  let n = String(fone || '').replace(/\D/g, '');
+  if (n.length <= 11) n = '55' + n;
+  return `https://wa.me/${n}` + (texto ? `?text=${encodeURIComponent(texto)}` : '');
+}
+
+/* Regras de cobrança */
+const acharDivida = id => db.dividas.find(d => d.id === id);
+const acharParcela = (id, n) => acharDivida(id)?.parcelas.find(p => p.n === Number(n));
+const acharProduto = id => db.produtos.find(p => p.id === id);
+const pendentes = d => d.parcelas.filter(p => !p.pago).sort((a, b) => a.venc.localeCompare(b.venc));
+const restante = d => soma(pendentes(d).map(p => p.valor));
+
+function gerarParcelas(total, entrada, n, primeiro) {
+  const resto = Math.round((total - entrada) * 100);
+  const base = Math.floor(resto / n);
+  return Array.from({ length: n }, (_, i) => ({
+    n: i + 1,
+    valor: (i === n - 1 ? resto - base * (n - 1) : base) / 100,
+    venc: somarMeses(primeiro, i),
+    pago: false,
+    pagoEm: null
+  }));
+}
+
+function cobrancas() {
+  const h = hoje();
+  const out = [];
+  db.dividas.forEach(d => d.parcelas.forEach(p => {
+    if (!p.pago) out.push({ d, p, status: p.venc < h ? 'atraso' : p.venc === h ? 'hoje' : 'futuro' });
+  }));
+  return out.sort((a, b) => a.p.venc.localeCompare(b.p.venc));
+}
+
+function mensagem(d, p) {
+  const h = hoje();
+  const tpl = p.venc < h ? db.config.msgAtraso : p.venc === h ? db.config.msgHoje : db.config.msgLembrete;
+  const pix = db.config.pix ? ` Chave Pix: ${db.config.pix}.` : '';
+  return tpl
+    .replaceAll('{nome}', primeiroNome(d.cliente))
+    .replaceAll('{valor}', brl(p.valor))
+    .replaceAll('{data}', fmtData(p.venc))
+    .replaceAll('{parcela}', `${p.n}/${d.parcelas.length}`)
+    .replaceAll('{descricao}', d.descricao || 'sua compra')
+    .replaceAll('{pix}', pix);
+}
+
+/* Voz */
+function falar(texto) {
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = 'pt-BR';
+  u.rate = 1;
+  u.pitch = .95;
+  const vozes = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('pt'));
+  const v = vozes.find(v => /br/i.test(v.lang) && /daniel|felipe|ricardo|antonio|male|masculin/i.test(v.name))
+    || vozes.find(v => /br/i.test(v.lang)) || vozes[0];
+  if (v) u.voice = v;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+function fraseVoz() {
+  const n = cobrancas().filter(x => x.status === 'hoje').length;
+  const a = db.agenda.filter(x => x.data === hoje() && !x.feito).length;
+  let t = `${saudacao()}, ${db.config.apelido}!`;
+  if (n) t += ` Hoje tem ${n} ${n > 1 ? 'cobranças' : 'cobrança'} para fazer.`;
+  if (a) t += ` ${n ? 'E' : 'Você tem'} ${a} ${a > 1 ? 'compromissos' : 'compromisso'} na agenda.`;
+  return t;
+}
+
+function textoResumo() {
+  const c = cobrancas();
+  const n = c.filter(x => x.status === 'hoje').length;
+  const at = c.filter(x => x.status === 'atraso').length;
+  const partes = [];
+  if (n) partes.push(`${n} ${n > 1 ? 'cobranças' : 'cobrança'} hoje`);
+  if (at) partes.push(`${at} em atraso`);
+  return partes.length ? partes.join(' · ') : 'Tudo em dia por aqui.';
+}
+
+function mostrarSplash() {
+  const s = $('#splash');
+  $('#splashSaudacao').innerHTML = `${saudacao()}, <span>${esc(cap(db.config.apelido))}</span>`;
+  $('#splashResumo').textContent = textoResumo();
+  s.hidden = false;
+  s.classList.remove('saindo');
+}
+
+$('#btnEntrar').addEventListener('click', () => {
+  if (db.config.voz) falar(fraseVoz());
+  $('#splash').classList.add('saindo');
+  setTimeout(() => { $('#splash').hidden = true; }, 450);
+});
+
+/* Navegação */
+function irPara(v) {
+  viewAtual = v;
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('ativa', s.id === 'view-' + v));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('ativo', b.dataset.view === v));
+  render();
+  window.scrollTo(0, 0);
+}
+
+document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => irPara(b.dataset.view)));
+
+function render() {
+  $('#topoData').textContent = cap(new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
+  $('#topoSaudacao').innerHTML = `${saudacao()}, <span>${esc(cap(db.config.apelido))}</span>`;
+  ({ inicio: renderInicio, agenda: renderAgenda, estoque: renderEstoque, cobrancas: renderCobrancas })[viewAtual]();
+  const n = cobrancas().filter(x => x.status !== 'futuro').length;
+  const b = $('#badgeCob');
+  b.textContent = n;
+  b.classList.toggle('on', n > 0);
+  if (refrescarSheet) refrescarSheet();
+}
+
+/* Blocos de interface */
+const stat = (rot, val, sub = '', cls = '') => `<div class="stat ${cls}"><span>${rot}</span><strong>${val}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+const vazio = t => `<div class="vazio">${t}</div>`;
+const secao = (titulo, corpo, extra = '') => `<section class="secao"><div class="secao-cab"><h2 class="titulo-sec">${titulo}</h2>${extra}</div>${corpo}</section>`;
+
+function tagVenc(venc) {
+  const h = hoje();
+  if (venc < h) return `<span class="tag tag-verm">Atrasada ${diasEntre(venc, h)}d</span>`;
+  if (venc === h) return '<span class="tag tag-amar">Vence hoje</span>';
+  return `<span class="tag">Vence ${fmtCurta(venc)}</span>`;
+}
+
+function cardCobranca({ d, p }) {
+  const cobrado = p.cobradoEm === hoje() ? '<span class="tag tag-ok">Cobrado hoje</span>' : '';
+  return `<article class="card">
+    <div class="cob-info" data-acao="abrirDivida" data-id="${d.id}">
+      <div class="linha"><strong>${esc(d.cliente)}</strong><span class="valor">${brl(p.valor)}</span></div>
+      <p class="mudo">${esc(d.descricao || 'Compra')} · parcela ${p.n}/${d.parcelas.length}</p>
+      <div class="tags">${tagVenc(p.venc)}${cobrado}</div>
+    </div>
+    <div class="cob-acoes">
+      ${d.telefone
+        ? `<a class="btn btn-zap" href="${linkWhats(d.telefone, mensagem(d, p))}" target="_blank" rel="noopener" data-acao="cobrar" data-id="${d.id}" data-n="${p.n}">${ICONE.zap}Cobrar</a>`
+        : '<span class="mudo pequeno">Sem WhatsApp</span>'}
+      <button class="btn btn-sec" data-acao="receber" data-id="${d.id}" data-n="${p.n}">${ICONE.check}Recebido</button>
+    </div>
+  </article>`;
+}
+
+function cardCompromisso(a, comData = false) {
+  return `<article class="card comp ${a.feito ? 'feito' : ''}">
+    <button class="check ${a.feito ? 'on' : ''}" data-acao="feito" data-id="${a.id}" aria-label="Concluir">${ICONE.check}</button>
+    <div class="comp-info" data-acao="editarComp" data-id="${a.id}">
+      <div class="linha"><strong>${esc(a.titulo)}</strong><span class="hora">${comData ? fmtCurta(a.data) + ' · ' : ''}${a.hora || 'Dia todo'}</span></div>
+      ${a.obs ? `<p class="mudo">${esc(a.obs)}</p>` : ''}
+    </div>
+    ${a.telefone ? `<a class="icon-btn zap" href="${linkWhats(a.telefone)}" target="_blank" rel="noopener" aria-label="WhatsApp">${ICONE.zap}</a>` : ''}
+  </article>`;
+}
+
+function fotoProduto(p) {
+  return p.foto ? `<img src="${p.foto}" alt="">` : `<span>${esc(iniciais(p.nome))}</span>`;
+}
+
+function cardProduto(p) {
+  return `<article class="card prod">
+    <div class="prod-foto" data-acao="editarProd" data-id="${p.id}">${fotoProduto(p)}</div>
+    <div class="prod-info" data-acao="editarProd" data-id="${p.id}">
+      <strong>${esc(p.nome)}</strong>
+      <p class="mudo">${esc(p.categoria || 'Sem categoria')}</p>
+      <p class="preco">${brl(p.venda)}</p>
+    </div>
+    <div class="qtd ${p.qtd <= (p.minimo || 0) ? 'baixo' : ''}">
+      <button data-acao="qtd" data-id="${p.id}" data-d="1" aria-label="Aumentar">${ICONE.mais}</button>
+      <strong>${p.qtd}</strong>
+      <button data-acao="qtd" data-id="${p.id}" data-d="-1" aria-label="Diminuir">${ICONE.menos}</button>
+    </div>
+  </article>`;
+}
+
+const porHora = (a, b) => (a.hora || '00:00').localeCompare(b.hora || '00:00');
+const porDataHora = (a, b) => (a.data + (a.hora || '')).localeCompare(b.data + (b.hora || ''));
+
+/* Início */
+function renderInicio() {
+  const c = cobrancas();
+  const h = hoje();
+  const limite = iso(addDias(new Date(), 7));
+  const hj = c.filter(x => x.status === 'hoje');
+  const at = c.filter(x => x.status === 'atraso');
+  const prox = c.filter(x => x.status === 'futuro' && x.p.venc <= limite);
+  const ag = db.agenda.filter(a => a.data === h).sort(porHora);
+  const baixo = db.produtos.filter(p => p.qtd <= (p.minimo || 0));
+  const clientes = new Set(c.map(x => x.d.id)).size;
+
+  $('#view-inicio').innerHTML = `
+    <div class="stats">
+      ${stat('A receber', brl(soma(c.map(x => x.p.valor))), `${clientes} ${clientes === 1 ? 'venda' : 'vendas'} em aberto`)}
+      ${stat('Cobrar hoje', brl(soma(hj.map(x => x.p.valor))), `${hj.length} ${hj.length === 1 ? 'parcela' : 'parcelas'}`, hj.length ? 'destaque' : '')}
+      ${stat('Em atraso', brl(soma(at.map(x => x.p.valor))), `${at.length} ${at.length === 1 ? 'parcela' : 'parcelas'}`, at.length ? 'alerta' : '')}
+      ${stat('Estoque', `${soma(db.produtos.map(p => p.qtd))} peças`, `${db.produtos.length} produtos`)}
+    </div>
+    ${secao('Cobrar hoje', hj.length ? hj.map(cardCobranca).join('') : vazio('Nenhuma cobrança para hoje.'))}
+    ${at.length ? secao('Atrasadas', at.map(cardCobranca).join('')) : ''}
+    ${secao('Agenda de hoje', ag.length ? ag.map(a => cardCompromisso(a)).join('') : vazio('Nada marcado para hoje.'), '<button class="link" data-acao="ir" data-view="agenda">Ver agenda</button>')}
+    ${prox.length ? secao('Próximos 7 dias', prox.map(cardCobranca).join('')) : ''}
+    ${baixo.length ? secao('Estoque baixo', baixo.map(cardProduto).join('')) : ''}
+  `;
+}
+
+/* Agenda */
+function tituloDia(d) {
+  if (d === hoje()) return 'Hoje';
+  if (d === iso(addDias(new Date(), 1))) return 'Amanhã';
+  return cap(parseISO(d).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', ''));
+}
+
+function renderAgenda() {
+  const h = hoje();
+  const dias = Array.from({ length: 21 }, (_, i) => iso(addDias(new Date(), i)));
+  const comEvento = new Set(db.agenda.filter(a => !a.feito).map(a => a.data));
+  const doDia = db.agenda.filter(a => a.data === diaSel).sort(porHora);
+  const prox = db.agenda.filter(a => a.data > diaSel && !a.feito).sort(porDataHora).slice(0, 8);
+
+  $('#view-agenda').innerHTML = `
+    <div class="dias">${dias.map(d => {
+      const dt = parseISO(d);
+      return `<button class="dia ${d === diaSel ? 'sel' : ''} ${d === h ? 'hoje' : ''}" data-acao="dia" data-d="${d}">
+        <span>${dt.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>
+        <strong>${dt.getDate()}</strong>${comEvento.has(d) ? '<i></i>' : ''}
+      </button>`;
+    }).join('')}</div>
+    <div class="agenda-cab">
+      <h2 class="titulo-sec">${tituloDia(diaSel)}</h2>
+      <input type="date" class="mini-data" id="pularData" value="${diaSel}" aria-label="Escolher data">
+    </div>
+    ${doDia.length ? doDia.map(a => cardCompromisso(a)).join('') : vazio('Nenhum compromisso neste dia.')}
+    <div style="height:14px"></div>
+    ${prox.length ? secao('Próximos', prox.map(a => cardCompromisso(a, true)).join('')) : ''}
+  `;
+  $('#pularData').addEventListener('change', e => { if (e.target.value) { diaSel = e.target.value; render(); } });
+  $('#view-agenda .dia.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+function formCompromisso(id) {
+  refrescarSheet = null;
+  const a = id ? db.agenda.find(x => x.id === id) : null;
+  abrirSheet(a ? 'Editar compromisso' : 'Novo compromisso', `
+    <form id="fComp" class="form">
+      <label>O quê<input name="titulo" required value="${esc(a?.titulo)}" placeholder="Ex: Entrega para Carlos"></label>
+      <div class="grid2">
+        <label>Data<input name="data" type="date" required value="${a?.data || diaSel}"></label>
+        <label>Hora<input name="hora" type="time" value="${a?.hora || ''}"></label>
+      </div>
+      <label>WhatsApp do contato (opcional)<input name="telefone" inputmode="tel" value="${esc(a?.telefone)}" placeholder="(84) 99999-9999"></label>
+      <label>Observação<textarea name="obs" rows="3" placeholder="Endereço, produto, valor...">${esc(a?.obs)}</textarea></label>
+      <button class="btn btn-primary btn-bloco">Salvar</button>
+      ${a ? `<button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirComp" data-id="${a.id}">${ICONE.lixo}Excluir compromisso</button>` : ''}
+    </form>`, s => {
+    $('#fComp', s).addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      const dados = { titulo: f.titulo.value.trim(), data: f.data.value, hora: f.hora.value, telefone: f.telefone.value.trim(), obs: f.obs.value.trim() };
+      if (a) Object.assign(a, dados);
+      else db.agenda.push({ id: uid(), feito: false, ...dados });
+      salvar();
+      diaSel = dados.data;
+      fecharSheet();
+      if (viewAtual !== 'inicio') irPara('agenda'); else render();
+      toast(a ? 'Compromisso atualizado' : 'Compromisso adicionado');
+    });
+  });
+}
+
+/* Estoque */
+function renderEstoque() {
+  const cats = [...new Set(db.produtos.map(p => p.categoria).filter(Boolean))].sort();
+  if (catEst && !cats.includes(catEst)) catEst = '';
+  const custo = soma(db.produtos.map(p => (p.custo || 0) * p.qtd));
+  $('#view-estoque').innerHTML = `
+    <div class="stats stats3">
+      ${stat('Produtos', db.produtos.length)}
+      ${stat('Peças', soma(db.produtos.map(p => p.qtd)))}
+      ${stat('Valor em estoque', brl(soma(db.produtos.map(p => p.venda * p.qtd))), custo ? 'custo ' + brl(custo) : '')}
+    </div>
+    <div class="busca">${ICONE.busca}<input id="buscaEst" type="search" placeholder="Buscar produto" value="${esc(buscaEst)}"></div>
+    ${cats.length ? `<div class="chips">
+      <button class="chip ${!catEst ? 'on' : ''}" data-acao="cat" data-c="">Todos</button>
+      ${cats.map(c => `<button class="chip ${catEst === c ? 'on' : ''}" data-acao="cat" data-c="${esc(c)}">${esc(c)}</button>`).join('')}
+    </div>` : ''}
+    <div id="listaEst"></div>
+  `;
+  $('#buscaEst').addEventListener('input', e => { buscaEst = e.target.value; renderListaEstoque(); });
+  renderListaEstoque();
+}
+
+function renderListaEstoque() {
+  const q = normalizar(buscaEst);
+  const itens = db.produtos
+    .filter(p => (!catEst || p.categoria === catEst) && (!q || normalizar(p.nome + ' ' + (p.categoria || '')).includes(q)))
+    .sort((a, b) => a.nome.localeCompare(b.nome));
+  $('#listaEst').innerHTML = itens.length
+    ? itens.map(cardProduto).join('')
+    : vazio(db.produtos.length ? 'Nenhum produto encontrado.' : 'Nenhum produto cadastrado ainda. Toque no + para adicionar.');
+}
+
+function redimensionar(arquivo, max = 480) {
+  return new Promise((ok, erro) => {
+    const img = new Image();
+    const url = URL.createObjectURL(arquivo);
+    img.onload = () => {
+      const r = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * r);
+      c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', .75));
+    };
+    img.onerror = erro;
+    img.src = url;
+  });
+}
+
+function formProduto(id) {
+  refrescarSheet = null;
+  const p = id ? acharProduto(id) : null;
+  let foto = p?.foto || '';
+  const cats = [...new Set(db.produtos.map(x => x.categoria).filter(Boolean))];
+  abrirSheet(p ? 'Editar produto' : 'Novo produto', `
+    <form id="fProd" class="form">
+      <label class="foto-pick">
+        <div class="prod-foto" id="prevFoto">${foto ? `<img src="${foto}" alt="">` : ICONE.foto}</div>
+        <span>${foto ? 'Trocar foto' : 'Adicionar foto'}</span>
+        <input type="file" accept="image/*" id="arqFoto" hidden>
+      </label>
+      <label>Nome<input name="nome" required value="${esc(p?.nome)}" placeholder="Ex: iPhone 13 128GB"></label>
+      <label>Categoria<input name="categoria" list="listaCats" value="${esc(p?.categoria)}" placeholder="Ex: Celulares, Perfumes, Relógios"></label>
+      <datalist id="listaCats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+      <div class="grid2">
+        <label>Preço de custo<input name="custo" inputmode="decimal" value="${p?.custo ? fmtNum(p.custo) : ''}" placeholder="0,00"></label>
+        <label>Preço de venda<input name="venda" inputmode="decimal" required value="${p ? fmtNum(p.venda) : ''}" placeholder="0,00"></label>
+      </div>
+      <div class="grid2">
+        <label>Quantidade<input name="qtd" type="number" min="0" required value="${p?.qtd ?? 1}"></label>
+        <label>Avisar com<input name="minimo" type="number" min="0" value="${p?.minimo ?? 1}"></label>
+      </div>
+      <p class="ajuda">"Avisar com" mostra o produto em Estoque baixo quando chegar nessa quantidade.</p>
+      <button class="btn btn-primary btn-bloco">Salvar produto</button>
+      ${p ? `<button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirProd" data-id="${p.id}">${ICONE.lixo}Excluir produto</button>` : ''}
+    </form>`, s => {
+    $('#arqFoto', s).addEventListener('change', async e => {
+      const arq = e.target.files[0];
+      if (!arq) return;
+      try {
+        foto = await redimensionar(arq);
+        $('#prevFoto', s).innerHTML = `<img src="${foto}" alt="">`;
+        $('.foto-pick span', s).textContent = 'Trocar foto';
+      } catch (err) { toast('Não foi possível abrir a imagem'); }
+    });
+    $('#fProd', s).addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      const dados = {
+        nome: f.nome.value.trim(),
+        categoria: f.categoria.value.trim(),
+        custo: dinheiro(f.custo.value),
+        venda: dinheiro(f.venda.value),
+        qtd: Math.max(0, parseInt(f.qtd.value) || 0),
+        minimo: Math.max(0, parseInt(f.minimo.value) || 0),
+        foto
+      };
+      if (p) Object.assign(p, dados);
+      else db.produtos.push({ id: uid(), ...dados });
+      salvar();
+      fecharSheet();
+      render();
+      toast(p ? 'Produto atualizado' : 'Produto cadastrado');
+    });
+  });
+}
+
+/* Cobranças */
+function renderCobrancas() {
+  const h = hoje();
+  const todas = db.dividas.map(d => {
+    const pend = pendentes(d);
+    return { d, pend, atrasada: pend.some(p => p.venc < h), quitada: !pend.length };
+  });
+  const abertas = todas.filter(x => !x.quitada);
+  const nAtras = todas.filter(x => x.atrasada).length;
+
+  $('#view-cobrancas').innerHTML = `
+    <div class="stats">
+      ${stat('Total a receber', brl(soma(abertas.map(x => restante(x.d)))), `${abertas.length} ${abertas.length === 1 ? 'venda' : 'vendas'} em aberto`, 'destaque')}
+      ${stat('Em atraso', brl(soma(cobrancas().filter(x => x.status === 'atraso').map(x => x.p.valor))), `${nAtras} ${nAtras === 1 ? 'cliente' : 'clientes'}`, nAtras ? 'alerta' : '')}
+    </div>
+    <div class="chips">
+      <button class="chip ${filtroCob === 'aberto' ? 'on' : ''}" data-acao="filtroCob" data-f="aberto">Em aberto</button>
+      <button class="chip ${filtroCob === 'atrasadas' ? 'on' : ''}" data-acao="filtroCob" data-f="atrasadas">Atrasadas${nAtras ? `<b>${nAtras}</b>` : ''}</button>
+      <button class="chip ${filtroCob === 'quitadas' ? 'on' : ''}" data-acao="filtroCob" data-f="quitadas">Quitadas</button>
+    </div>
+    <div class="busca">${ICONE.busca}<input id="buscaCob" type="search" placeholder="Buscar cliente" value="${esc(buscaCob)}"></div>
+    <div id="listaCob"></div>
+  `;
+  $('#buscaCob').addEventListener('input', e => { buscaCob = e.target.value; renderListaCob(todas); });
+  renderListaCob(todas);
+}
+
+function renderListaCob(todas) {
+  const q = normalizar(buscaCob);
+  const lista = todas
+    .filter(x => filtroCob === 'quitadas' ? x.quitada : filtroCob === 'atrasadas' ? x.atrasada : !x.quitada)
+    .filter(x => !q || normalizar(x.d.cliente + ' ' + (x.d.descricao || '')).includes(q))
+    .sort((a, b) => filtroCob === 'quitadas'
+      ? (b.d.criadoEm || '').localeCompare(a.d.criadoEm || '')
+      : a.pend[0].venc.localeCompare(b.pend[0].venc));
+
+  const msgs = { aberto: 'Nenhuma venda a prazo em aberto. Toque no + para lançar.', atrasadas: 'Nenhuma parcela atrasada.', quitadas: 'Nenhuma venda quitada ainda.' };
+  $('#listaCob').innerHTML = lista.length ? lista.map(({ d, pend, quitada }) => {
+    const pagas = d.parcelas.length - pend.length;
+    return `<article class="card div" data-acao="abrirDivida" data-id="${d.id}">
+      <div class="linha"><strong>${esc(d.cliente)}</strong><span class="valor">${quitada ? 'Quitado' : brl(restante(d))}</span></div>
+      <p class="mudo">${esc(d.descricao || 'Compra')}</p>
+      <div class="barra"><i style="width:${Math.round(pagas / d.parcelas.length * 100)}%"></i></div>
+      <div class="linha pequeno"><span class="mudo">${pagas}/${d.parcelas.length} parcelas pagas</span>${pend[0] ? tagVenc(pend[0].venc) : '<span class="tag tag-ok">Quitado</span>'}</div>
+    </article>`;
+  }).join('') : vazio(msgs[filtroCob]);
+}
+
+function formDivida() {
+  refrescarSheet = null;
+  const opts = db.produtos.filter(p => p.qtd > 0).sort((a, b) => a.nome.localeCompare(b.nome))
+    .map(p => `<option value="${p.id}">${esc(p.nome)} (${p.qtd} un.)</option>`).join('');
+  abrirSheet('Nova venda a prazo', `
+    <form id="fDiv" class="form">
+      <label>Cliente<input name="cliente" required placeholder="Nome do cliente"></label>
+      <label>WhatsApp<input name="telefone" inputmode="tel" placeholder="(84) 99999-9999"></label>
+      ${opts ? `<div class="grid2">
+        <label>Produto do estoque<select name="produto"><option value="">Nenhum</option>${opts}</select></label>
+        <label>Qtd<input name="qtdProd" type="number" min="1" value="1"></label>
+      </div>` : ''}
+      <label>O que comprou<input name="descricao" placeholder="Ex: iPhone 13 128GB"></label>
+      <div class="grid2">
+        <label>Valor total<input name="total" inputmode="decimal" required placeholder="0,00"></label>
+        <label>Entrada<input name="entrada" inputmode="decimal" placeholder="0,00"></label>
+      </div>
+      <div class="grid2">
+        <label>Parcelas<input name="n" type="number" min="1" max="36" value="1" required></label>
+        <label>1º pagamento<input name="venc" type="date" required value="${somarMeses(hoje(), 1)}"></label>
+      </div>
+      <p class="resumo" id="resDiv"></p>
+      ${opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
+      <button class="btn btn-primary btn-bloco">Salvar venda</button>
+    </form>`, s => {
+    const f = $('#fDiv', s);
+    const atualizar = () => {
+      const t = dinheiro(f.total.value), e = dinheiro(f.entrada.value), n = Math.max(1, parseInt(f.n.value) || 1);
+      const r = Math.max(0, t - e);
+      const dia = f.venc.value ? parseISO(f.venc.value).getDate() : '';
+      $('#resDiv', s).textContent = r ? `${n}x de ${brl(r / n)}${n > 1 ? ` · todo dia ${dia}` : ` · dia ${f.venc.value ? fmtData(f.venc.value) : ''}`}` : '';
+    };
+    const preencher = () => {
+      const p = acharProduto(f.produto.value);
+      if (!p) return;
+      f.descricao.value = p.nome;
+      f.total.value = fmtNum(p.venda * (parseInt(f.qtdProd.value) || 1));
+      atualizar();
+    };
+    f.addEventListener('input', atualizar);
+    if (f.produto) {
+      f.produto.addEventListener('change', preencher);
+      f.qtdProd.addEventListener('input', preencher);
+    }
+    f.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const total = dinheiro(f.total.value);
+      const entrada = dinheiro(f.entrada.value);
+      const n = Math.min(36, Math.max(1, parseInt(f.n.value) || 1));
+      if (total <= 0) return toast('Informe o valor total');
+      if (entrada >= total) return toast('A entrada cobre o valor todo. Não há o que cobrar.');
+      const d = {
+        id: uid(),
+        cliente: f.cliente.value.trim(),
+        telefone: f.telefone.value.trim(),
+        descricao: f.descricao.value.trim(),
+        total, entrada,
+        criadoEm: hoje(),
+        parcelas: gerarParcelas(total, entrada, n, f.venc.value)
+      };
+      const prod = f.produto ? acharProduto(f.produto.value) : null;
+      if (prod) {
+        const q = parseInt(f.qtdProd.value) || 1;
+        prod.qtd = Math.max(0, prod.qtd - q);
+        d.produtoId = prod.id;
+      }
+      db.dividas.unshift(d);
+      salvar();
+      fecharSheet();
+      filtroCob = 'aberto';
+      irPara('cobrancas');
+      toast('Venda lançada');
+    });
+  });
+}
+
+function abrirDivida(id) {
+  const d = acharDivida(id);
+  if (!d) return fecharSheet();
+  refrescarSheet = () => abrirDivida(id);
+  const h = hoje();
+  const pagas = d.parcelas.filter(p => p.pago).length;
+  const linhas = d.parcelas.map(p => {
+    const st = p.pago ? 'pago' : p.venc < h ? 'atraso' : p.venc === h ? 'hoje' : 'futuro';
+    const tag = {
+      pago: `<span class="tag tag-ok">Pago${p.pagoEm ? ' em ' + fmtCurta(p.pagoEm) : ''}</span>`,
+      atraso: `<span class="tag tag-verm">Atrasada ${diasEntre(p.venc, h)}d</span>`,
+      hoje: '<span class="tag tag-amar">Vence hoje</span>',
+      futuro: ''
+    }[st] + (!p.pago && p.cobradoEm === h ? ' <span class="tag tag-ok">Cobrado hoje</span>' : '');
+    return `<div class="parcela ${st}">
+      <div>
+        <strong>${p.n}ª · ${brl(p.valor)}</strong>
+        <p class="mudo">Vence ${fmtData(p.venc)}</p>
+        ${tag}
+      </div>
+      <div class="parcela-acoes">
+        ${!p.pago && d.telefone ? `<a class="icon-btn zap" href="${linkWhats(d.telefone, mensagem(d, p))}" target="_blank" rel="noopener" data-acao="cobrar" data-id="${d.id}" data-n="${p.n}" aria-label="Cobrar">${ICONE.zap}</a>` : ''}
+        ${p.pago
+          ? `<button class="btn btn-sec btn-p" data-acao="desfazerPag" data-id="${d.id}" data-n="${p.n}">Desfazer</button>`
+          : `<button class="btn btn-sec btn-p" data-acao="receber" data-id="${d.id}" data-n="${p.n}">${ICONE.check}Pago</button>`}
+      </div>
+    </div>`;
+  }).join('');
+
+  abrirSheet(esc(d.cliente), `
+    <div class="det-resumo">
+      <div><span class="mudo">Falta receber</span><strong class="grande">${brl(restante(d))}</strong></div>
+      <div><span class="mudo">Total</span><strong>${brl(d.total)}</strong></div>
+      <div><span class="mudo">Pagas</span><strong>${pagas}/${d.parcelas.length}</strong></div>
+    </div>
+    <p class="mudo det-info">${esc(d.descricao || 'Compra')}${d.entrada ? ' · entrada de ' + brl(d.entrada) : ''} · vendido em ${fmtData(d.criadoEm)}</p>
+    ${d.telefone ? `<p class="mudo det-info">WhatsApp: <a href="${linkWhats(d.telefone)}" target="_blank" rel="noopener">${esc(d.telefone)}</a></p>` : ''}
+    <div class="lista-parcelas">${linhas}</div>
+    <div class="grid2">
+      <button class="btn btn-sec" data-acao="editarDivida" data-id="${d.id}">${ICONE.lapis}Editar</button>
+      <button class="btn btn-perigo" data-acao="excluirDivida" data-id="${d.id}">${ICONE.lixo}Excluir</button>
+    </div>
+  `);
+}
+
+function formEditarDivida(id) {
+  refrescarSheet = null;
+  const d = acharDivida(id);
+  abrirSheet('Editar venda', `
+    <form id="fEd" class="form">
+      <label>Cliente<input name="cliente" required value="${esc(d.cliente)}"></label>
+      <label>WhatsApp<input name="telefone" inputmode="tel" value="${esc(d.telefone)}"></label>
+      <label>O que comprou<input name="descricao" value="${esc(d.descricao)}"></label>
+      <p class="rotulo">Parcelas</p>
+      <p class="ajuda">Para remarcar um pagamento, mude a data da parcela.</p>
+      ${d.parcelas.map((p, i) => `<div class="grid2">
+        <label>${p.n}ª vence em<input type="date" name="v${i}" value="${p.venc}" ${p.pago ? 'disabled' : ''} required></label>
+        <label>Valor${p.pago ? ' (paga)' : ''}<input name="x${i}" inputmode="decimal" value="${fmtNum(p.valor)}" ${p.pago ? 'disabled' : ''}></label>
+      </div>`).join('')}
+      <button class="btn btn-primary btn-bloco">Salvar alterações</button>
+    </form>`, s => {
+    $('#fEd', s).addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      d.cliente = f.cliente.value.trim();
+      d.telefone = f.telefone.value.trim();
+      d.descricao = f.descricao.value.trim();
+      d.parcelas.forEach((p, i) => {
+        if (p.pago) return;
+        p.venc = f['v' + i].value;
+        p.valor = dinheiro(f['x' + i].value);
+      });
+      d.total = Math.round((d.entrada + soma(d.parcelas.map(p => p.valor))) * 100) / 100;
+      salvar();
+      abrirDivida(id);
+      render();
+      toast('Venda atualizada');
+    });
+  });
+}
+
+/* Ajustes */
+function abrirAjustes() {
+  refrescarSheet = null;
+  const c = db.config;
+  abrirSheet('Ajustes', `
+    <form id="fAj" class="form">
+      <p class="rotulo">Saudação</p>
+      <label>Como o app te chama<input name="apelido" required value="${esc(c.apelido)}"></label>
+      <label class="switch"><input type="checkbox" name="voz" ${c.voz ? 'checked' : ''}><span>Falar a saudação ao abrir</span></label>
+      <button type="button" class="btn btn-sec" data-acao="testarVoz">${ICONE.som}Testar voz</button>
+
+      <p class="rotulo">Cobranças</p>
+      <label>Chave Pix (vai junto na mensagem)<input name="pix" value="${esc(c.pix)}" placeholder="CPF, telefone, e-mail ou aleatória"></label>
+      <label>Mensagem quando vence hoje<textarea name="msgHoje" rows="4">${esc(c.msgHoje)}</textarea></label>
+      <label>Mensagem quando está atrasada<textarea name="msgAtraso" rows="4">${esc(c.msgAtraso)}</textarea></label>
+      <label>Mensagem de lembrete antes do dia<textarea name="msgLembrete" rows="4">${esc(c.msgLembrete)}</textarea></label>
+      <p class="ajuda">Use {nome}, {valor}, {data}, {parcela}, {descricao} e {pix}. O app troca pelos dados de cada cliente na hora de cobrar.</p>
+      <button class="btn btn-primary btn-bloco">Salvar ajustes</button>
+
+      <p class="rotulo">Backup</p>
+      <p class="ajuda">Os dados ficam salvos neste aparelho. Baixe um backup de vez em quando para não perder nada se trocar de celular.</p>
+      <div class="grid2">
+        <button type="button" class="btn btn-sec" data-acao="exportar">Baixar backup</button>
+        <label class="btn btn-sec" style="color:var(--txt);font-size:.9rem">Restaurar<input type="file" accept="application/json,.json" id="arqBackup" hidden></label>
+      </div>
+    </form>`, s => {
+    $('#fAj', s).addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      Object.assign(db.config, {
+        apelido: f.apelido.value.trim() || 'magnata',
+        voz: f.voz.checked,
+        pix: f.pix.value.trim(),
+        msgHoje: f.msgHoje.value.trim() || PADRAO.config.msgHoje,
+        msgAtraso: f.msgAtraso.value.trim() || PADRAO.config.msgAtraso,
+        msgLembrete: f.msgLembrete.value.trim() || PADRAO.config.msgLembrete
+      });
+      salvar();
+      fecharSheet();
+      render();
+      toast('Ajustes salvos');
+    });
+    $('#arqBackup', s).addEventListener('change', e => {
+      const arq = e.target.files[0];
+      if (!arq) return;
+      const leitor = new FileReader();
+      leitor.onload = () => {
+        try {
+          const dados = JSON.parse(leitor.result);
+          if (!Array.isArray(dados.dividas) || !Array.isArray(dados.produtos)) throw new Error();
+          if (!confirm('Restaurar este backup? Os dados atuais deste aparelho serão substituídos.')) return;
+          db = { ...structuredClone(PADRAO), ...dados, config: { ...PADRAO.config, ...dados.config } };
+          salvar();
+          fecharSheet();
+          render();
+          toast('Backup restaurado');
+        } catch (err) { toast('Arquivo de backup inválido'); }
+      };
+      leitor.readAsText(arq);
+    });
+  });
+}
+
+function exportar() {
+  const blob = new Blob([JSON.stringify(db)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `mm-imports-backup-${hoje()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function menuNovo() {
+  refrescarSheet = null;
+  abrirSheet('Adicionar', `
+    <div class="menu-novo">
+      <button data-acao="novaDivida">${ICONE.dinheiro}<span><strong>Venda a prazo</strong><small>Cliente que vai pagar depois</small></span></button>
+      <button data-acao="novoProd">${ICONE.caixa}<span><strong>Produto</strong><small>Cadastrar no estoque</small></span></button>
+      <button data-acao="novoComp">${ICONE.agenda}<span><strong>Compromisso</strong><small>Marcar na agenda</small></span></button>
+    </div>`);
+}
+
+$('#fab').addEventListener('click', () => {
+  ({ inicio: menuNovo, agenda: () => formCompromisso(), estoque: () => formProduto(), cobrancas: () => formDivida() })[viewAtual]();
+});
+
+/* Sheet e toast */
+function abrirSheet(titulo, corpo, aoMontar) {
+  const s = $('#sheet');
+  const aberto = document.body.classList.contains('sheet-aberto');
+  const rolagem = aberto ? ($('.sheet-corpo', s)?.scrollTop || 0) : 0;
+  s.innerHTML = `<div class="sheet-alca"></div>
+    <div class="sheet-topo"><h2>${titulo}</h2><button class="icon-btn" data-acao="fecharSheet" aria-label="Fechar">${ICONE.fechar}</button></div>
+    <div class="sheet-corpo">${corpo}</div>`;
+  if (aberto && refrescarSheet) $('.sheet-corpo', s).scrollTop = rolagem;
+  document.body.classList.add('sheet-aberto');
+  if (aoMontar) aoMontar(s);
+}
+
+function fecharSheet() {
+  document.body.classList.remove('sheet-aberto');
+  refrescarSheet = null;
+}
+
+let toastTimer;
+function toast(msg, desfazer) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${desfazer ? '<button>Desfazer</button>' : ''}`;
+  if (desfazer) t.querySelector('button').onclick = () => { desfazer(); t.classList.remove('on'); };
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), desfazer ? 5000 : 2500);
+}
+
+/* Ações */
+const acoes = {
+  ir: ds => irPara(ds.view),
+  fecharSheet: () => fecharSheet(),
+  ajustes: () => abrirAjustes(),
+  testarVoz: () => falar(`${saudacao()}, ${$('#fAj [name=apelido]')?.value || db.config.apelido}!`),
+  exportar: () => exportar(),
+  novaDivida: () => formDivida(),
+  novoProd: () => formProduto(),
+  novoComp: () => formCompromisso(),
+  abrirDivida: ds => abrirDivida(ds.id),
+  editarDivida: ds => formEditarDivida(ds.id),
+  excluirDivida: ds => {
+    const d = acharDivida(ds.id);
+    if (!d || !confirm(`Excluir a venda de ${d.cliente}? Isso não pode ser desfeito.`)) return;
+    db.dividas = db.dividas.filter(x => x.id !== ds.id);
+    salvar();
+    fecharSheet();
+    render();
+    toast('Venda excluída');
+  },
+  cobrar: ds => {
+    const p = acharParcela(ds.id, ds.n);
+    if (!p) return;
+    p.cobradoEm = hoje();
+    salvar();
+    setTimeout(render, 300);
+  },
+  receber: ds => {
+    const d = acharDivida(ds.id);
+    const p = acharParcela(ds.id, ds.n);
+    if (!p) return;
+    p.pago = true;
+    p.pagoEm = hoje();
+    salvar();
+    render();
+    const quitou = !pendentes(d).length;
+    toast(quitou ? `${primeiroNome(d.cliente)} quitou tudo` : `${brl(p.valor)} recebido de ${primeiroNome(d.cliente)}`, () => {
+      p.pago = false;
+      p.pagoEm = null;
+      salvar();
+      render();
+    });
+  },
+  desfazerPag: ds => {
+    const p = acharParcela(ds.id, ds.n);
+    if (!p) return;
+    p.pago = false;
+    p.pagoEm = null;
+    salvar();
+    render();
+  },
+  filtroCob: ds => { filtroCob = ds.f; render(); },
+  dia: ds => { diaSel = ds.d; render(); },
+  feito: ds => {
+    const a = db.agenda.find(x => x.id === ds.id);
+    if (!a) return;
+    a.feito = !a.feito;
+    salvar();
+    render();
+  },
+  editarComp: ds => formCompromisso(ds.id),
+  excluirComp: ds => {
+    if (!confirm('Excluir este compromisso?')) return;
+    db.agenda = db.agenda.filter(x => x.id !== ds.id);
+    salvar();
+    fecharSheet();
+    render();
+    toast('Compromisso excluído');
+  },
+  cat: ds => { catEst = ds.c; render(); },
+  editarProd: ds => formProduto(ds.id),
+  excluirProd: ds => {
+    const p = acharProduto(ds.id);
+    if (!p || !confirm(`Excluir ${p.nome} do estoque?`)) return;
+    db.produtos = db.produtos.filter(x => x.id !== ds.id);
+    salvar();
+    fecharSheet();
+    render();
+    toast('Produto excluído');
+  },
+  qtd: ds => {
+    const p = acharProduto(ds.id);
+    if (!p) return;
+    p.qtd = Math.max(0, p.qtd + Number(ds.d));
+    salvar();
+    render();
+  }
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-acao]');
+  if (!el) return;
+  const fn = acoes[el.dataset.acao];
+  if (fn) fn(el.dataset, el, e);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saiuEm = Date.now(); return; }
+  if (saiuEm && Date.now() - saiuEm > 10 * 60 * 1000) mostrarSplash();
+  render();
+});
+
+if ('speechSynthesis' in window) {
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+}
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+render();
+mostrarSplash();
