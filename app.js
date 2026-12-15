@@ -35,6 +35,8 @@ const ICONE = {
   dinheiro: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10h.01M18 15h.01"/></svg>',
   esq: '<svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>',
   dir: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
+  baixar: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>',
+  subir: '<svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 20h16"/></svg>',
   foto: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>'
 };
 
@@ -263,6 +265,7 @@ function renderInicio() {
   const clientes = new Set(c.map(x => x.d.id)).size;
 
   $('#view-inicio').innerHTML = `
+    ${backupAtrasado() ? `<button class="aviso-backup" data-acao="ajustes">${ICONE.baixar}<span><strong>Faça o backup dos seus dados</strong><small>${ultimoBackup() ? 'O último foi há mais de 7 dias' : 'Você ainda não salvou nenhum backup'}</small></span></button>` : ''}
     <div class="stats">
       ${stat('A receber', brl(soma(c.map(x => x.p.valor))), `${clientes} ${clientes === 1 ? 'venda' : 'vendas'} em aberto`)}
       ${stat('Cobrar hoje', brl(soma(hj.map(x => x.p.valor))), `${hj.length} ${hj.length === 1 ? 'parcela' : 'parcelas'}`, hj.length ? 'destaque' : '')}
@@ -676,8 +679,20 @@ function formEditarDivida(id) {
 function abrirAjustes() {
   refrescarSheet = null;
   const c = db.config;
-  abrirSheet('Ajustes', `
-    <form id="fAj" class="form">
+  const ult = ultimoBackup();
+  abrirSheet('Configurações', `
+    <div class="form">
+      <p class="rotulo">Backup dos dados</p>
+      <div class="backup-card ${backupAtrasado() ? 'pendente' : ''}">
+        <span class="mudo">Último backup</span>
+        <strong>${ult ? `${fmtData(iso(ult))} às ${ult.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'Nenhum backup feito ainda'}</strong>
+        <small class="mudo">${db.dividas.length} vendas a prazo · ${db.produtos.length} produtos · ${db.agenda.length} compromissos</small>
+      </div>
+      <button type="button" class="btn btn-primary btn-bloco" data-acao="exportar">${ICONE.baixar}Salvar backup</button>
+      <label class="btn btn-sec btn-bloco">${ICONE.subir}Restaurar backup<input type="file" accept=".json,application/json,text/plain" id="arqBackup" hidden></label>
+      <p class="ajuda">Os dados ficam guardados só neste aparelho. Se a memória do navegador for apagada, eles somem. Salve um backup toda semana.<br><br>No iPhone: toque em <b>Salvar backup</b> e escolha <b>Salvar em Arquivos</b>. Para recuperar, toque em <b>Restaurar backup</b> e escolha o arquivo na pasta Arquivos.</p>
+    </div>
+    <form id="fAj" class="form" style="margin-top:22px">
       <p class="rotulo">Loja</p>
       <label>Nome do dono<input name="dono" required value="${esc(c.dono)}"></label>
 
@@ -687,14 +702,7 @@ function abrirAjustes() {
       <label>Mensagem quando está atrasada<textarea name="msgAtraso" rows="6">${esc(c.msgAtraso)}</textarea></label>
       <label>Mensagem de lembrete antes do dia<textarea name="msgLembrete" rows="6">${esc(c.msgLembrete)}</textarea></label>
       <p class="ajuda">Use {nome}, {dono}, {valor}, {data}, {parcela}, {descricao} e {pix}. O app troca pelos dados de cada cliente na hora de cobrar.</p>
-      <button class="btn btn-primary btn-bloco">Salvar ajustes</button>
-
-      <p class="rotulo">Backup</p>
-      <p class="ajuda">Os dados ficam salvos neste aparelho. Baixe um backup de vez em quando para não perder nada se trocar de celular.</p>
-      <div class="grid2">
-        <button type="button" class="btn btn-sec" data-acao="exportar">Baixar backup</button>
-        <label class="btn btn-sec" style="color:var(--txt);font-size:.9rem">Restaurar<input type="file" accept="application/json,.json" id="arqBackup" hidden></label>
-      </div>
+      <button class="btn btn-sec btn-bloco">Salvar configurações</button>
     </form>`, s => {
     $('#fAj', s).addEventListener('submit', ev => {
       ev.preventDefault();
@@ -709,7 +717,7 @@ function abrirAjustes() {
       salvar();
       fecharSheet();
       render();
-      toast('Ajustes salvos');
+      toast('Configurações salvas');
     });
     $('#arqBackup', s).addEventListener('change', e => {
       const arq = e.target.files[0];
@@ -719,7 +727,7 @@ function abrirAjustes() {
         try {
           const dados = JSON.parse(leitor.result);
           if (!Array.isArray(dados.dividas) || !Array.isArray(dados.produtos)) throw new Error();
-          if (!confirm('Restaurar este backup? Os dados atuais deste aparelho serão substituídos.')) return;
+          if (!confirm(`Restaurar este backup?\n\n${dados.dividas.length} vendas a prazo, ${dados.produtos.length} produtos e ${(dados.agenda || []).length} compromissos.\n\nOs dados atuais deste aparelho serão substituídos.`)) return;
           db = { ...structuredClone(PADRAO), ...dados, config: { ...PADRAO.config, ...dados.config } };
           salvar();
           fecharSheet();
@@ -728,19 +736,51 @@ function abrirAjustes() {
         } catch (err) { toast('Arquivo de backup inválido'); }
       };
       leitor.readAsText(arq);
+      e.target.value = '';
     });
   });
 }
 
-function exportar() {
-  const blob = new Blob([JSON.stringify(db)], { type: 'application/json' });
+const CHAVE_BACKUP = 'mm_imports_ultimo_backup';
+
+function ultimoBackup() {
+  try { const t = Number(localStorage.getItem(CHAVE_BACKUP)); return t ? new Date(t) : null; } catch (e) { return null; }
+}
+
+function backupAtrasado() {
+  const temDados = db.dividas.length || db.produtos.length || db.agenda.length;
+  const ult = ultimoBackup();
+  return temDados && (!ult || Date.now() - ult.getTime() > 7 * 86400000);
+}
+
+function marcarBackup() {
+  try { localStorage.setItem(CHAVE_BACKUP, String(Date.now())); } catch (e) {}
+  if (document.body.classList.contains('sheet-aberto')) abrirAjustes();
+  render();
+  toast('Backup salvo');
+}
+
+async function exportar() {
+  const nome = `mm-imports-backup-${hoje()}.json`;
+  const conteudo = JSON.stringify(db);
+  const arquivo = new File([conteudo], nome, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+    try {
+      await navigator.share({ files: [arquivo], title: 'Backup MM Imports' });
+      marcarBackup();
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `mm-imports-backup-${hoje()}.json`;
+  a.href = URL.createObjectURL(new Blob([conteudo], { type: 'application/json' }));
+  a.download = nome;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  marcarBackup();
 }
 
 function menuNovo() {
@@ -897,6 +937,8 @@ document.addEventListener('visibilitychange', () => {
   if (saiuEm && Date.now() - saiuEm > 10 * 60 * 1000) mostrarSplash();
   render();
 });
+
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const tinhaSw = !!navigator.serviceWorker.controller;
