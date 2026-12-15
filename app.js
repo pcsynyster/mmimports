@@ -27,12 +27,15 @@ const ICONE = {
   agenda: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
   caixa: '<svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>',
   dinheiro: '<svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10h.01M18 15h.01"/></svg>',
+  esq: '<svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>',
+  dir: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   foto: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3.5"/><path d="M8 6l1.5-2h5L16 6"/></svg>'
 };
 
 let db = carregar();
 let viewAtual = 'inicio';
 let diaSel = hoje();
+let agMes = hoje().slice(0, 7);
 let filtroCob = 'aberto';
 let buscaEst = '';
 let catEst = '';
@@ -141,27 +144,51 @@ function mensagem(d, p) {
 }
 
 /* Voz */
+const AUDIOS = { 'Bom dia': 'assets/voz/bom-dia.mp3', 'Boa tarde': 'assets/voz/boa-tarde.mp3', 'Boa noite': 'assets/voz/boa-noite.mp3' };
+const audioPronto = {};
+Object.entries(AUDIOS).forEach(([k, src]) => {
+  const a = new Audio();
+  a.preload = 'auto';
+  a.addEventListener('canplaythrough', () => { audioPronto[k] = a; }, { once: true });
+  a.src = src;
+});
+
+function melhorVoz() {
+  const vozes = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('pt'));
+  const nota = v => {
+    let n = 0;
+    if (/br/i.test(v.lang)) n += 10;
+    if (/natural|online|neural/i.test(v.name)) n += 8;
+    if (/premium|enhanced|aprimorad|melhorad/i.test(v.name)) n += 7;
+    if (/google/i.test(v.name)) n += 6;
+    if (/antonio|felipe|daniel|ricardo|thiago|humberto/i.test(v.name)) n += 3;
+    if (!v.localService) n += 1;
+    return n;
+  };
+  return vozes.sort((a, b) => nota(b) - nota(a))[0];
+}
+
 function falar(texto) {
   if (!('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(texto);
   u.lang = 'pt-BR';
-  u.rate = 1;
-  u.pitch = .95;
-  const vozes = speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('pt'));
-  const v = vozes.find(v => /br/i.test(v.lang) && /daniel|felipe|ricardo|antonio|male|masculin/i.test(v.name))
-    || vozes.find(v => /br/i.test(v.lang)) || vozes[0];
+  u.rate = 1.02;
+  u.pitch = 1;
+  const v = melhorVoz();
   if (v) u.voice = v;
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 }
 
-function fraseVoz() {
-  const n = cobrancas().filter(x => x.status === 'hoje').length;
-  const a = db.agenda.filter(x => x.data === hoje() && !x.feito).length;
-  let t = `${saudacao()}, ${db.config.apelido}!`;
-  if (n) t += ` Hoje tem ${n} ${n > 1 ? 'cobranças' : 'cobrança'} para fazer.`;
-  if (a) t += ` ${n ? 'E' : 'Você tem'} ${a} ${a > 1 ? 'compromissos' : 'compromisso'} na agenda.`;
-  return t;
+function saudarComVoz() {
+  const s = saudacao();
+  const audio = db.config.apelido.toLowerCase() === 'magnata' && audioPronto[s];
+  if (audio) {
+    audio.currentTime = 0;
+    audio.play().catch(() => falar(`${s}, ${db.config.apelido}!`));
+  } else {
+    falar(`${s}, ${db.config.apelido}!`);
+  }
 }
 
 function textoResumo() {
@@ -183,7 +210,7 @@ function mostrarSplash() {
 }
 
 $('#btnEntrar').addEventListener('click', () => {
-  if (db.config.voz) falar(fraseVoz());
+  if (db.config.voz) saudarComVoz();
   $('#splash').classList.add('saindo');
   setTimeout(() => { $('#splash').hidden = true; }, 450);
 });
@@ -200,8 +227,8 @@ function irPara(v) {
 document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => irPara(b.dataset.view)));
 
 function render() {
+  $('#topoTitulo').textContent = { inicio: 'MM Imports', agenda: 'Agenda', estoque: 'Estoque', cobrancas: 'Cobranças' }[viewAtual];
   $('#topoData').textContent = cap(new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
-  $('#topoSaudacao').innerHTML = `${saudacao()}, <span>${esc(cap(db.config.apelido))}</span>`;
   ({ inicio: renderInicio, agenda: renderAgenda, estoque: renderEstoque, cobrancas: renderCobrancas })[viewAtual]();
   const n = cobrancas().filter(x => x.status !== 'futuro').length;
   const b = $('#badgeCob');
@@ -309,29 +336,46 @@ function tituloDia(d) {
 
 function renderAgenda() {
   const h = hoje();
-  const dias = Array.from({ length: 21 }, (_, i) => iso(addDias(new Date(), i)));
-  const comEvento = new Set(db.agenda.filter(a => !a.feito).map(a => a.data));
+  const [y, m] = agMes.split('-').map(Number);
+  const qtdDias = new Date(y, m, 0).getDate();
+  const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const nomeMes = cap(new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }));
+  const cobs = cobrancas();
+
+  let celulas = '<span></span>'.repeat(offset);
+  for (let d = 1; d <= qtdDias; d++) {
+    const k = `${agMes}-${String(d).padStart(2, '0')}`;
+    const temComp = db.agenda.some(a => a.data === k && !a.feito);
+    const temCob = cobs.some(x => x.p.venc === k);
+    celulas += `<button class="cal-dia ${k === diaSel ? 'sel' : ''} ${k === h ? 'hoje' : ''} ${k < h ? 'passado' : ''}" data-acao="dia" data-d="${k}">
+      <strong>${d}</strong><span class="marcas">${temComp ? '<i class="m-comp"></i>' : ''}${temCob ? '<i class="m-cob"></i>' : ''}</span>
+    </button>`;
+  }
+
   const doDia = db.agenda.filter(a => a.data === diaSel).sort(porHora);
-  const prox = db.agenda.filter(a => a.data > diaSel && !a.feito).sort(porDataHora).slice(0, 8);
+  const cobDia = cobs.filter(x => x.p.venc === diaSel);
+  const noMes = diaSel.startsWith(agMes);
 
   $('#view-agenda').innerHTML = `
-    <div class="dias">${dias.map(d => {
-      const dt = parseISO(d);
-      return `<button class="dia ${d === diaSel ? 'sel' : ''} ${d === h ? 'hoje' : ''}" data-acao="dia" data-d="${d}">
-        <span>${dt.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '')}</span>
-        <strong>${dt.getDate()}</strong>${comEvento.has(d) ? '<i></i>' : ''}
-      </button>`;
-    }).join('')}</div>
-    <div class="agenda-cab">
-      <h2 class="titulo-sec">${tituloDia(diaSel)}</h2>
-      <input type="date" class="mini-data" id="pularData" value="${diaSel}" aria-label="Escolher data">
+    <div class="nav-periodo">
+      <button class="icon-btn" data-acao="agmes" data-n="-1" aria-label="Mês anterior">${ICONE.esq}</button>
+      <strong>${nomeMes}</strong>
+      <button class="icon-btn" data-acao="agmes" data-n="1" aria-label="Próximo mês">${ICONE.dir}</button>
     </div>
-    ${doDia.length ? doDia.map(a => cardCompromisso(a)).join('') : vazio('Nenhum compromisso neste dia.')}
-    <div style="height:14px"></div>
-    ${prox.length ? secao('Próximos', prox.map(a => cardCompromisso(a, true)).join('')) : ''}
+    ${agMes === h.slice(0, 7) ? '' : '<button class="link-hoje" data-acao="agmesHoje">Voltar para hoje</button>'}
+    <div class="cal">
+      <div class="cal-sem">${['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="cal-grade">${celulas}</div>
+      <div class="cal-leg">
+        <span><i style="background:var(--amar)"></i>Compromisso</span>
+        <span><i style="background:#25d366"></i>Cobrança</span>
+      </div>
+    </div>
+    ${noMes ? `
+      ${secao(tituloDia(diaSel), doDia.length ? doDia.map(a => cardCompromisso(a)).join('') : vazio('Nenhum compromisso neste dia.'), '<button class="link" data-acao="novoComp">Adicionar</button>')}
+      ${cobDia.length ? secao('Cobranças do dia', cobDia.map(cardCobranca).join('')) : ''}
+    ` : ''}
   `;
-  $('#pularData').addEventListener('change', e => { if (e.target.value) { diaSel = e.target.value; render(); } });
-  $('#view-agenda .dia.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
 function formCompromisso(id) {
@@ -357,6 +401,7 @@ function formCompromisso(id) {
       else db.agenda.push({ id: uid(), feito: false, ...dados });
       salvar();
       diaSel = dados.data;
+      agMes = diaSel.slice(0, 7);
       fecharSheet();
       if (viewAtual !== 'inicio') irPara('agenda'); else render();
       toast(a ? 'Compromisso atualizado' : 'Compromisso adicionado');
@@ -846,7 +891,18 @@ const acoes = {
     render();
   },
   filtroCob: ds => { filtroCob = ds.f; render(); },
-  dia: ds => { diaSel = ds.d; render(); },
+  dia: ds => {
+    diaSel = ds.d;
+    render();
+    document.querySelector('#view-agenda .secao')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  agmes: ds => {
+    const [y, m] = agMes.split('-').map(Number);
+    agMes = iso(new Date(y, m - 1 + Number(ds.n), 1)).slice(0, 7);
+    diaSel = agMes === hoje().slice(0, 7) ? hoje() : agMes + '-01';
+    render();
+  },
+  agmesHoje: () => { agMes = hoje().slice(0, 7); diaSel = hoje(); render(); },
   feito: ds => {
     const a = db.agenda.find(x => x.id === ds.id);
     if (!a) return;

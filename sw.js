@@ -1,4 +1,4 @@
-const CACHE = 'mm-imports-v1';
+const CACHE = 'mm-imports-v2';
 const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'assets/logo.png', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
