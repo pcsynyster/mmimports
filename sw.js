@@ -1,5 +1,5 @@
-const CACHE = 'mm-imports-v3';
-const ARQUIVOS = ['./', 'index.html', 'style.css?v=3', 'app.js?v=3', 'manifest.json', 'assets/logo.png', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/apple-touch-icon.png'];
+const CACHE = 'mm-imports-v4';
+const ARQUIVOS = ['./', 'index.html', 'style.css?v=4', 'app.js?v=4', 'manifest.json', 'assets/logo.png', 'assets/icon-192.png', 'assets/icon-512.png', 'assets/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)));

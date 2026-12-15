@@ -142,20 +142,8 @@ function mensagem(d, p) {
     .replaceAll('{pix}', pix);
 }
 
-function textoResumo() {
-  const c = cobrancas();
-  const n = c.filter(x => x.status === 'hoje').length;
-  const at = c.filter(x => x.status === 'atraso').length;
-  const partes = [];
-  if (n) partes.push(`${n} ${n > 1 ? 'cobranças' : 'cobrança'} hoje`);
-  if (at) partes.push(`${at} em atraso`);
-  return partes.length ? partes.join(' · ') : 'Tudo em dia por aqui.';
-}
-
 function mostrarSplash() {
   const s = $('#splash');
-  $('#splashSaudacao').innerHTML = `${saudacao()}, <span>${esc(cap(db.config.apelido))}</span>`;
-  $('#splashResumo').textContent = textoResumo();
   s.hidden = false;
   s.classList.remove('saindo');
 }
