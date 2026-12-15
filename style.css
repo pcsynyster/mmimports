@@ -40,21 +40,6 @@ svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width:
 .mudo { color: var(--mudo); font-size: .87rem; }
 .pequeno { font-size: .8rem; }
 
-/* Splash */
-.splash {
-  position: fixed; inset: 0; z-index: 100;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-  padding: 32px;
-  background: radial-gradient(70% 45% at 50% 40%, rgba(225, 6, 0, .28), transparent 70%), #050505;
-  transition: opacity .45s ease, transform .45s ease;
-}
-.splash.saindo { opacity: 0; transform: scale(1.04); pointer-events: none; }
-.splash[hidden] { display: none; }
-.splash-logo { width: min(68vw, 300px); filter: drop-shadow(0 10px 40px rgba(225, 6, 0, .35)); animation: entrar .9s cubic-bezier(.2, .8, .2, 1) both; }
-.splash-saudacao { font-family: 'Saira', sans-serif; font-style: italic; font-weight: 800; font-size: 1.9rem; text-align: center; animation: subir .7s .25s both; }
-.splash-resumo { color: var(--mudo); text-align: center; min-height: 1.2em; animation: subir .7s .35s both; }
-.splash-btn { margin-top: 28px; min-width: 200px; animation: subir .7s .45s both; }
-
 @keyframes entrar { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: none; } }
 @keyframes subir { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
@@ -68,7 +53,6 @@ svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width:
 .topo-texto { flex: 1; min-width: 0; }
 .topo-titulo { font-family: 'Saira', sans-serif; font-style: italic; font-weight: 800; font-size: 1.6rem; line-height: 1.1; text-transform: uppercase; letter-spacing: .02em; }
 .topo-data { color: var(--mudo); font-size: .85rem; margin-top: 2px; }
-.splash-saudacao span { background: var(--prata); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
 .icon-btn {
   width: 42px; height: 42px; border-radius: 12px;

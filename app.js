@@ -49,7 +49,6 @@ let buscaEst = '';
 let catEst = '';
 let buscaCob = '';
 let refrescarSheet = null;
-let saiuEm = 0;
 
 function carregar() {
   try {
@@ -155,17 +154,6 @@ function mensagem(d, p) {
     .replaceAll('{descricao}', d.descricao || 'sua compra')
     .replaceAll('{pix}', pix);
 }
-
-function mostrarSplash() {
-  const s = $('#splash');
-  s.hidden = false;
-  s.classList.remove('saindo');
-}
-
-$('#btnEntrar').addEventListener('click', () => {
-  $('#splash').classList.add('saindo');
-  setTimeout(() => { $('#splash').hidden = true; }, 450);
-});
 
 /* Navegação */
 function irPara(v) {
@@ -933,8 +921,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { saiuEm = Date.now(); return; }
-  if (saiuEm && Date.now() - saiuEm > 10 * 60 * 1000) mostrarSplash();
+  if (document.hidden) return;
   render();
 });
 
@@ -950,4 +937,3 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 render();
-mostrarSplash();
