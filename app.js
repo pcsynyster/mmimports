@@ -6,11 +6,18 @@ const PADRAO = {
   dividas: [],
   config: {
     apelido: 'magnata',
+    dono: 'Manoel Martins',
     pix: '',
-    msgHoje: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Passando para lembrar que hoje ({data}) vence a parcela {parcela} no valor de {valor}, referente a {descricao}.{pix} Qualquer dúvida, estou à disposição.',
-    msgAtraso: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Consta em aberto a parcela {parcela} no valor de {valor}, que venceu em {data}, referente a {descricao}.{pix} Consegue me dar uma posição?',
-    msgLembrete: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Só lembrando que a parcela {parcela} no valor de {valor}, referente a {descricao}, vence em {data}.{pix}'
+    msgHoje: 'Olá, {nome}! Tudo bem? Aqui é o {dono}, da MM Imports. Passando para lembrar que hoje ({data}) vence a parcela {parcela} no valor de {valor}, referente a {descricao}.{pix} Qualquer dúvida, estou à disposição.',
+    msgAtraso: 'Olá, {nome}! Tudo bem? Aqui é o {dono}, da MM Imports. Consta em aberto a parcela {parcela} no valor de {valor}, que venceu em {data}, referente a {descricao}.{pix} Consegue me dar uma posição?',
+    msgLembrete: 'Olá, {nome}! Tudo bem? Aqui é o {dono}, da MM Imports. Só lembrando que a parcela {parcela} no valor de {valor}, referente a {descricao}, vence em {data}.{pix}'
   }
+};
+
+const MSG_ANTIGA = {
+  msgHoje: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Passando para lembrar que hoje ({data}) vence a parcela {parcela} no valor de {valor}, referente a {descricao}.{pix} Qualquer dúvida, estou à disposição.',
+  msgAtraso: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Consta em aberto a parcela {parcela} no valor de {valor}, que venceu em {data}, referente a {descricao}.{pix} Consegue me dar uma posição?',
+  msgLembrete: 'Olá, {nome}! Tudo bem? Aqui é da MM Imports. Só lembrando que a parcela {parcela} no valor de {valor}, referente a {descricao}, vence em {data}.{pix}'
 };
 
 const ICONE = {
@@ -45,7 +52,11 @@ let saiuEm = 0;
 function carregar() {
   try {
     const d = JSON.parse(localStorage.getItem(CHAVE));
-    if (d) return { ...structuredClone(PADRAO), ...d, config: { ...PADRAO.config, ...d.config } };
+    if (d) {
+      const config = { ...PADRAO.config, ...d.config };
+      Object.entries(MSG_ANTIGA).forEach(([k, v]) => { if (config[k] === v) config[k] = PADRAO.config[k]; });
+      return { ...structuredClone(PADRAO), ...d, config };
+    }
   } catch (e) {}
   return structuredClone(PADRAO);
 }
@@ -135,6 +146,7 @@ function mensagem(d, p) {
   const pix = db.config.pix ? ` Chave Pix: ${db.config.pix}.` : '';
   return tpl
     .replaceAll('{nome}', primeiroNome(d.cliente))
+    .replaceAll('{dono}', primeiroNome(db.config.dono))
     .replaceAll('{valor}', brl(p.valor))
     .replaceAll('{data}', fmtData(p.venc))
     .replaceAll('{parcela}', `${p.n}/${d.parcelas.length}`)
@@ -666,15 +678,15 @@ function abrirAjustes() {
   const c = db.config;
   abrirSheet('Ajustes', `
     <form id="fAj" class="form">
-      <p class="rotulo">Saudação</p>
-      <label>Como o app te chama<input name="apelido" required value="${esc(c.apelido)}"></label>
+      <p class="rotulo">Loja</p>
+      <label>Nome do dono (vai nas mensagens)<input name="dono" required value="${esc(c.dono)}"></label>
 
       <p class="rotulo">Cobranças</p>
       <label>Chave Pix (vai junto na mensagem)<input name="pix" value="${esc(c.pix)}" placeholder="CPF, telefone, e-mail ou aleatória"></label>
       <label>Mensagem quando vence hoje<textarea name="msgHoje" rows="4">${esc(c.msgHoje)}</textarea></label>
       <label>Mensagem quando está atrasada<textarea name="msgAtraso" rows="4">${esc(c.msgAtraso)}</textarea></label>
       <label>Mensagem de lembrete antes do dia<textarea name="msgLembrete" rows="4">${esc(c.msgLembrete)}</textarea></label>
-      <p class="ajuda">Use {nome}, {valor}, {data}, {parcela}, {descricao} e {pix}. O app troca pelos dados de cada cliente na hora de cobrar.</p>
+      <p class="ajuda">Use {nome}, {dono}, {valor}, {data}, {parcela}, {descricao} e {pix}. O app troca pelos dados de cada cliente na hora de cobrar.</p>
       <button class="btn btn-primary btn-bloco">Salvar ajustes</button>
 
       <p class="rotulo">Backup</p>
@@ -688,7 +700,7 @@ function abrirAjustes() {
       ev.preventDefault();
       const f = ev.target;
       Object.assign(db.config, {
-        apelido: f.apelido.value.trim() || 'magnata',
+        dono: f.dono.value.trim() || PADRAO.config.dono,
         pix: f.pix.value.trim(),
         msgHoje: f.msgHoje.value.trim() || PADRAO.config.msgHoje,
         msgAtraso: f.msgAtraso.value.trim() || PADRAO.config.msgAtraso,
