@@ -120,6 +120,8 @@ const acharParcela = (id, n) => acharDivida(id)?.parcelas.find(p => p.n === Numb
 const acharProduto = id => db.produtos.find(p => p.id === id);
 const acharVenda = id => db.vendas.find(v => v.id === id);
 const FORMAS = ['Pix', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito'];
+const GARANTIAS = [['', 'Sem garantia'], ['7d', '7 dias'], ['30d', '30 dias'], ['90d', '90 dias'], ['6m', '6 meses'], ['12m', '1 ano']];
+let textoComprovante = '';
 const pendentes = d => d.parcelas.filter(p => !p.pago).sort((a, b) => a.venc.localeCompare(b.venc));
 const restante = d => soma(pendentes(d).map(p => p.valor));
 
@@ -553,8 +555,11 @@ function formVenda(id) {
       </div>
       <label>Forma de pagamento<select name="forma">${FORMAS.map(f => `<option ${(v?.forma || 'Pix') === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
       <label>Cliente (opcional)<input name="cliente" value="${esc(v?.cliente)}" placeholder="Nome do cliente"></label>
+      <label>WhatsApp do cliente (para o comprovante)<input name="telefone" inputmode="tel" value="${esc(v?.telefone)}" placeholder="(84) 99999-9999"></label>
+      ${camposExtras(v)}
       ${!v && opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
       <button class="btn btn-primary btn-bloco">${v ? 'Salvar alterações' : 'Registrar venda'}</button>
+      ${v ? `<button type="button" class="btn btn-sec btn-bloco" data-acao="comprovanteVenda" data-id="${v.id}">${ICONE.zap}Ver comprovante</button>` : ''}
       ${v ? `<button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirVenda" data-id="${v.id}">${ICONE.lixo}Excluir venda</button>` : ''}
     </form>`, s => {
     const f = $('#fVenda', s);
@@ -572,7 +577,7 @@ function formVenda(id) {
       ev.preventDefault();
       const valor = dinheiro(f.valor.value);
       if (valor <= 0) return toast('Informe o valor recebido');
-      const dados = { descricao: f.descricao.value.trim(), valor, data: f.data.value, forma: f.forma.value, cliente: f.cliente.value.trim() };
+      const dados = { descricao: f.descricao.value.trim(), valor, data: f.data.value, forma: f.forma.value, cliente: f.cliente.value.trim(), telefone: f.telefone.value.trim(), garantia: f.garantia.value, obs: f.obs.value.trim() };
       if (v) {
         Object.assign(v, dados);
       } else {
@@ -585,14 +590,87 @@ function formVenda(id) {
           nova.qtd = q;
         }
         db.vendas.unshift(nova);
+        salvar();
+        filtroCob = 'avista';
+        irPara('cobrancas');
+        abrirComprovante('venda', nova.id, true);
+        return;
       }
       salvar();
       fecharSheet();
       filtroCob = 'avista';
       irPara('cobrancas');
-      toast(v ? 'Venda atualizada' : 'Venda registrada');
+      toast('Venda atualizada');
     });
   });
+}
+
+function garantiaAte(data, g) {
+  if (!g) return '';
+  const n = parseInt(g);
+  return g.endsWith('d') ? iso(addDias(parseISO(data), n)) : somarMeses(data, n);
+}
+
+function textoGarantia(data, g) {
+  if (!g) return 'Sem garantia';
+  return `${GARANTIAS.find(x => x[0] === g)?.[1] || g} (válida até ${fmtData(garantiaAte(data, g))})`;
+}
+
+function camposExtras(item) {
+  return `<label>Garantia<select name="garantia">${GARANTIAS.map(([v, t]) => `<option value="${v}" ${(item?.garantia || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Detalhes do produto (opcional)<textarea name="obs" rows="2" placeholder="IMEI, número de série, cor, capacidade...">${esc(item?.obs)}</textarea></label>`;
+}
+
+function comprovanteVenda(v) {
+  const linhas = [
+    '*Comprovante de compra - MM Imports*', '',
+    `Olá${v.cliente ? ', ' + primeiroNome(v.cliente) : ''}! Obrigado pela compra.`, '',
+    `*Produto:* ${v.descricao}`,
+    `*Quantidade:* ${v.qtd || 1}`,
+    `*Valor pago:* ${brl(v.valor)}`,
+    `*Pagamento:* ${v.forma}`,
+    `*Data da compra:* ${fmtData(v.data)}`,
+    `*Garantia:* ${textoGarantia(v.data, v.garantia)}`
+  ];
+  if (v.obs) linhas.push(`*Detalhes:* ${v.obs}`);
+  linhas.push('', 'Guarde esta mensagem como comprovante da sua compra.', 'MM Imports');
+  return linhas.join('\n');
+}
+
+function comprovanteDivida(d) {
+  const n = d.parcelas.length;
+  const linhas = [
+    '*Comprovante de compra - MM Imports*', '',
+    `Olá, ${primeiroNome(d.cliente)}! Obrigado pela compra.`, '',
+    `*Produto:* ${d.descricao || 'Compra'}`,
+    `*Quantidade:* ${d.qtd || 1}`,
+    `*Valor total:* ${brl(d.total)}`
+  ];
+  if (d.entrada) linhas.push(`*Entrada paga:* ${brl(d.entrada)}`);
+  linhas.push(`*Restante:* ${n}x de ${brl(d.parcelas[0].valor)}`, `*Data da compra:* ${fmtData(d.criadoEm)}`,
+    `*Garantia:* ${textoGarantia(d.criadoEm, d.garantia)}`);
+  if (d.obs) linhas.push(`*Detalhes:* ${d.obs}`);
+  linhas.push('', '*Vencimentos:*', ...d.parcelas.map(p => `${p.n}ª parcela - ${fmtData(p.venc)} - ${brl(p.valor)}`));
+  linhas.push('', 'Você vai receber um lembrete automático perto de cada vencimento.', 'Guarde esta mensagem como comprovante da sua compra.', 'MM Imports');
+  return linhas.join('\n');
+}
+
+function abrirComprovante(tipo, id, recemCriada) {
+  const item = tipo === 'venda' ? acharVenda(id) : acharDivida(id);
+  if (!item) return;
+  refrescarSheet = null;
+  textoComprovante = tipo === 'venda' ? comprovanteVenda(item) : comprovanteDivida(item);
+  const previa = esc(textoComprovante).replace(/\*(.+?)\*/g, '<b>$1</b>');
+  abrirSheet(recemCriada ? 'Venda registrada' : 'Comprovante', `
+    <div class="form">
+      ${recemCriada ? '<p class="ajuda">Quer mandar o comprovante para o cliente?</p>' : ''}
+      <div class="comprovante">${previa}</div>
+      ${item.telefone
+        ? `<a class="btn btn-zap btn-bloco" href="${linkWhats(item.telefone, textoComprovante)}" target="_blank" rel="noopener">${ICONE.zap}Enviar no WhatsApp</a>`
+        : '<p class="ajuda">Sem WhatsApp do cliente cadastrado. Edite a venda para adicionar ou copie o texto abaixo.</p>'}
+      <button type="button" class="btn btn-sec btn-bloco" data-acao="copiarComprovante">Copiar texto</button>
+      <button type="button" class="btn btn-sec btn-bloco" data-acao="fecharSheet">${recemCriada ? 'Agora não' : 'Fechar'}</button>
+    </div>`);
 }
 
 function menuVenda() {
@@ -625,6 +703,7 @@ function formDivida() {
         <label>Parcelas<input name="n" type="number" min="1" max="36" value="1" required></label>
         <label>1º pagamento<input name="venc" type="date" required value="${somarMeses(hoje(), 1)}"></label>
       </div>
+      ${camposExtras()}
       <p class="resumo" id="resDiv"></p>
       ${opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
       <button class="btn btn-primary btn-bloco">Salvar venda</button>
@@ -662,6 +741,9 @@ function formDivida() {
         descricao: f.descricao.value.trim(),
         total, entrada,
         criadoEm: hoje(),
+        garantia: f.garantia.value,
+        obs: f.obs.value.trim(),
+        qtd: 1,
         parcelas: gerarParcelas(total, entrada, n, f.venc.value)
       };
       const prod = f.produto ? acharProduto(f.produto.value) : null;
@@ -669,13 +751,13 @@ function formDivida() {
         const q = parseInt(f.qtdProd.value) || 1;
         prod.qtd = Math.max(0, prod.qtd - q);
         d.produtoId = prod.id;
+        d.qtd = q;
       }
       db.dividas.unshift(d);
       salvar();
-      fecharSheet();
       filtroCob = 'aberto';
       irPara('cobrancas');
-      toast('Venda lançada');
+      abrirComprovante('divida', d.id, true);
     });
   });
 }
@@ -718,6 +800,7 @@ function abrirDivida(id) {
     <p class="mudo det-info">${esc(d.descricao || 'Compra')}${d.entrada ? ' · entrada de ' + brl(d.entrada) : ''} · vendido em ${fmtData(d.criadoEm)}</p>
     ${d.telefone ? `<p class="mudo det-info">WhatsApp: <a href="${linkWhats(d.telefone)}" target="_blank" rel="noopener">${esc(d.telefone)}</a></p>` : ''}
     <div class="lista-parcelas">${linhas}</div>
+    <button class="btn btn-sec btn-bloco" data-acao="comprovanteDivida" data-id="${d.id}" style="margin-bottom:10px">${ICONE.zap}Comprovante da compra</button>
     <div class="grid2">
       <button class="btn btn-sec" data-acao="editarDivida" data-id="${d.id}">${ICONE.lapis}Editar</button>
       <button class="btn btn-perigo" data-acao="excluirDivida" data-id="${d.id}">${ICONE.lixo}Excluir</button>
@@ -733,6 +816,7 @@ function formEditarDivida(id) {
       <label>Cliente<input name="cliente" required value="${esc(d.cliente)}"></label>
       <label>WhatsApp<input name="telefone" inputmode="tel" value="${esc(d.telefone)}"></label>
       <label>O que comprou<input name="descricao" value="${esc(d.descricao)}"></label>
+      ${camposExtras(d)}
       <p class="rotulo">Parcelas</p>
       <p class="ajuda">Para remarcar um pagamento, mude a data da parcela.</p>
       ${d.parcelas.map((p, i) => `<div class="grid2">
@@ -747,6 +831,8 @@ function formEditarDivida(id) {
       d.cliente = f.cliente.value.trim();
       d.telefone = f.telefone.value.trim();
       d.descricao = f.descricao.value.trim();
+      d.garantia = f.garantia.value;
+      d.obs = f.obs.value.trim();
       d.parcelas.forEach((p, i) => {
         if (p.pago) return;
         p.venc = f['v' + i].value;
@@ -920,6 +1006,12 @@ const acoes = {
   exportar: () => exportar(),
   novaDivida: () => formDivida(),
   novaVenda: () => formVenda(),
+  comprovanteVenda: ds => abrirComprovante('venda', ds.id),
+  comprovanteDivida: ds => abrirComprovante('divida', ds.id),
+  copiarComprovante: async () => {
+    try { await navigator.clipboard.writeText(textoComprovante); toast('Comprovante copiado'); }
+    catch (e) { toast('Não foi possível copiar'); }
+  },
   editarVenda: ds => formVenda(ds.id),
   excluirVenda: ds => {
     const v = acharVenda(ds.id);
