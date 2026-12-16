@@ -694,43 +694,63 @@ function camposExtras(item) {
       <label>Detalhes do produto (opcional)<textarea name="obs" rows="2" placeholder="IMEI, número de série, cor, capacidade...">${esc(item?.obs)}</textarea></label>`;
 }
 
-function linhasItens(itens) {
-  if (itens.length === 1) {
-    const i = itens[0];
-    return [`*Produto:* ${i.nome}`, `*Quantidade:* ${i.qtd}`];
-  }
-  return ['*Produtos:*', ...itens.map(i => `${i.qtd}x ${i.nome}${i.valor ? ' - ' + brl(i.qtd * i.valor) : ''}`), ''];
+const codigoVenda = x => x.id.slice(-6).toUpperCase();
+
+function blocoProdutos(itens) {
+  const linhas = ['*PRODUTOS:*'];
+  itens.forEach((it, n) => {
+    linhas.push(`${n + 1}. ${it.nome} (${it.qtd}x)`);
+    if (it.valor) linhas.push(`   ${brl(it.qtd * it.valor)}`);
+  });
+  return linhas;
+}
+
+function blocoTotais(itens, total) {
+  const subtotal = soma(itens.map(i => i.qtd * i.valor));
+  const linhas = [`Subtotal: ${brl(subtotal || total)}`];
+  if (subtotal && subtotal - total > 0.009) linhas.push(`Desconto: ${brl(subtotal - total)}`);
+  linhas.push(`*TOTAL: ${brl(total)}*`);
+  return linhas;
+}
+
+function blocoGarantia(data, x) {
+  const linhas = [`*Garantia:* ${textoGarantia(data, x.garantia)}`];
+  if (x.obs) linhas.push(`*Detalhes:* ${x.obs}`);
+  return linhas;
 }
 
 function comprovanteVenda(v) {
+  const itens = itensDe(v);
   const linhas = [
-    '*Comprovante de compra - MM Imports*', '',
-    `Olá${v.cliente ? ', ' + primeiroNome(v.cliente) : ''}! Obrigado pela compra.`, '',
-    ...linhasItens(itensDe(v)),
-    `*Valor pago:* ${brl(v.valor)}`,
-    `*Pagamento:* ${v.forma}`,
-    `*Data da compra:* ${fmtData(v.data)}`,
-    `*Garantia:* ${textoGarantia(v.data, v.garantia)}`
+    '*COMPROVANTE DE VENDA*', 'MM Imports', '',
+    `*Código:* ${codigoVenda(v)}`,
+    `*Data:* ${fmtData(v.data)}`,
+    '*Status:* Pago',
+    `*Pagamento:* ${v.forma.toUpperCase()}`, ''
   ];
-  if (v.obs) linhas.push(`*Detalhes:* ${v.obs}`);
-  linhas.push('', 'Guarde esta mensagem como comprovante da sua compra.', 'MM Imports');
+  if (v.cliente) linhas.push(`*Cliente:* ${v.cliente}`, '');
+  linhas.push(...blocoProdutos(itens), '', ...blocoTotais(itens, v.valor), '', ...blocoGarantia(v.data, v));
+  linhas.push('', '---', `MM Imports • ${fmtData(hoje())}`);
   return linhas.join('\n');
 }
 
 function comprovanteDivida(d) {
-  const n = d.parcelas.length;
+  const itens = itensDe(d);
+  const pend = pendentes(d);
   const linhas = [
-    '*Comprovante de compra - MM Imports*', '',
-    `Olá, ${primeiroNome(d.cliente)}! Obrigado pela compra.`, '',
-    ...linhasItens(itensDe(d)),
-    `*Valor total:* ${brl(d.total)}`
+    '*COMPROVANTE DE VENDA*', 'MM Imports', '',
+    `*Código:* ${codigoVenda(d)}`,
+    `*Data:* ${fmtData(d.criadoEm)}`,
+    `*Status:* ${pend.length ? 'Pendente' : 'Pago'}`,
+    `*Pagamento:* A PRAZO (${d.parcelas.length}x)`, '',
+    `*Cliente:* ${d.cliente}`, '',
+    ...blocoProdutos(itens), '', ...blocoTotais(itens, d.total)
   ];
-  if (d.entrada) linhas.push(`*Entrada paga:* ${brl(d.entrada)}`);
-  linhas.push(`*Restante:* ${n}x de ${brl(d.parcelas[0].valor)}`, `*Data da compra:* ${fmtData(d.criadoEm)}`,
-    `*Garantia:* ${textoGarantia(d.criadoEm, d.garantia)}`);
-  if (d.obs) linhas.push(`*Detalhes:* ${d.obs}`);
-  linhas.push('', '*Vencimentos:*', ...d.parcelas.map(p => `${p.n}ª parcela - ${fmtData(p.venc)} - ${brl(p.valor)}`));
-  linhas.push('', 'Você vai receber um lembrete automático perto de cada vencimento.', 'Guarde esta mensagem como comprovante da sua compra.', 'MM Imports');
+  if (d.entrada) linhas.push(`Entrada paga: ${brl(d.entrada)}`);
+  linhas.push(`Restante: ${brl(restante(d))}`, '', '*PARCELAS:*',
+    ...d.parcelas.map(p => `${p.n}. ${fmtData(p.venc)} - ${brl(p.valor)}${p.pago ? ' (paga)' : ''}`));
+  linhas.push('', ...blocoGarantia(d.criadoEm, d));
+  linhas.push('', '---', `MM Imports • ${fmtData(hoje())}`);
   return linhas.join('\n');
 }
 
