@@ -336,6 +336,13 @@ main { max-width: 720px; margin: 0 auto; padding: 0 16px; }
 
 .grupo-data { font-size: .8rem; font-weight: 600; color: var(--mudo); margin: 14px 0 8px; text-transform: uppercase; letter-spacing: .04em; }
 
+.lista-itens { display: grid; gap: 10px; }
+.item-venda { display: grid; gap: 10px; padding: 12px; border-radius: 14px; background: var(--sup2); border: 1px solid var(--borda); }
+.item-topo { display: flex; gap: 8px; align-items: center; }
+.item-topo select { flex: 1; min-width: 0; }
+.item-topo .icon-btn { width: 44px; height: 44px; color: #ff6b63; flex-shrink: 0; }
+.item-venda input, .item-venda select { background: var(--sup); }
+
 .comprovante {
   white-space: pre-wrap; font-size: .88rem; line-height: 1.5;
   background: #0b1f14; border: 1px solid rgba(37, 211, 102, .3); border-radius: 14px; padding: 14px;

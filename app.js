@@ -529,78 +529,151 @@ function renderListaVendas(q) {
     dataAtual = v.data;
     return `${cab}<article class="card div" data-acao="editarVenda" data-id="${v.id}">
       <div class="linha"><strong>${esc(v.descricao)}</strong><span class="valor">${brl(v.valor)}</span></div>
-      <p class="mudo">${v.cliente ? esc(v.cliente) + ' · ' : ''}${v.qtd > 1 ? v.qtd + ' un. · ' : ''}${esc(v.forma)}</p>
+      <p class="mudo">${v.cliente ? esc(v.cliente) + ' · ' : ''}${esc(v.forma)}</p>
       <div class="tags"><span class="tag tag-ok">Pago</span></div>
     </article>`;
   }).join('') : vazio('Nenhuma venda à vista registrada. Toque no + para lançar.');
 }
 
+function itensDe(x) {
+  if (x.itens && x.itens.length) return x.itens;
+  const total = x.valor ?? x.total ?? 0;
+  const q = x.qtd || 1;
+  return [{ produtoId: x.produtoId || '', nome: x.descricao || 'Compra', qtd: q, valor: Math.round(total / q * 100) / 100 }];
+}
+
+const descreverItens = itens => itens.map(i => (i.qtd > 1 ? `${i.qtd}x ` : '') + i.nome).join(' + ');
+
+function linhaItem(item = {}, podeRemover = false) {
+  const opts = db.produtos.filter(p => p.qtd > 0 || p.id === item.produtoId).sort((a, b) => a.nome.localeCompare(b.nome))
+    .map(p => `<option value="${p.id}" ${p.id === item.produtoId ? 'selected' : ''}>${esc(p.nome)} (${p.qtd} un.)</option>`).join('');
+  return `<div class="item-venda">
+    <div class="item-topo">
+      <select name="iProd"><option value="">Produto fora do estoque</option>${opts}</select>
+      ${podeRemover ? `<button type="button" class="icon-btn" data-remover-item aria-label="Remover produto">${ICONE.lixo}</button>` : ''}
+    </div>
+    <input name="iNome" required placeholder="Nome do produto" value="${esc(item.nome)}">
+    <div class="grid2">
+      <label>Qtd<input name="iQtd" type="number" min="1" value="${item.qtd || 1}"></label>
+      <label>Preço unitário<input name="iValor" inputmode="decimal" placeholder="0,00" value="${item.valor ? fmtNum(item.valor) : ''}"></label>
+    </div>
+  </div>`;
+}
+
+function blocoItens(itens) {
+  const lista = itens && itens.length ? itens : [{}];
+  return `<p class="rotulo">Produtos</p>
+    <div class="lista-itens">${lista.map((it, i) => linhaItem(it, lista.length > 1)).join('')}</div>
+    <button type="button" class="btn btn-sec btn-bloco" data-add-item>${ICONE.mais}Adicionar outro produto</button>`;
+}
+
+function lerItens(raiz) {
+  return [...raiz.querySelectorAll('.item-venda')].map(el => ({
+    produtoId: el.querySelector('[name=iProd]').value,
+    nome: el.querySelector('[name=iNome]').value.trim(),
+    qtd: Math.max(1, parseInt(el.querySelector('[name=iQtd]').value) || 1),
+    valor: dinheiro(el.querySelector('[name=iValor]').value)
+  })).filter(i => i.nome);
+}
+
+function ligarItens(raiz, campoTotal, aoMudar) {
+  const lista = $('.lista-itens', raiz);
+  const somar = () => {
+    const t = soma(lerItens(raiz).map(i => i.qtd * i.valor));
+    if (t) campoTotal.value = fmtNum(t);
+    if (aoMudar) aoMudar();
+  };
+  const atualizarRemover = () => {
+    const linhas = lista.querySelectorAll('.item-venda');
+    linhas.forEach(l => {
+      const topo = l.querySelector('.item-topo');
+      let b = topo.querySelector('[data-remover-item]');
+      if (linhas.length > 1 && !b) topo.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" data-remover-item aria-label="Remover produto">${ICONE.lixo}</button>`);
+      if (linhas.length === 1 && b) b.remove();
+    });
+  };
+  lista.addEventListener('change', e => {
+    if (e.target.name !== 'iProd') return;
+    const linha = e.target.closest('.item-venda');
+    const p = acharProduto(e.target.value);
+    if (p) {
+      linha.querySelector('[name=iNome]').value = p.nome;
+      linha.querySelector('[name=iValor]').value = fmtNum(p.venda);
+    }
+    somar();
+  });
+  lista.addEventListener('input', e => { if (e.target.name === 'iQtd' || e.target.name === 'iValor') somar(); });
+  lista.addEventListener('click', e => {
+    if (!e.target.closest('[data-remover-item]')) return;
+    e.target.closest('.item-venda').remove();
+    atualizarRemover();
+    somar();
+  });
+  $('[data-add-item]', raiz).addEventListener('click', () => {
+    lista.insertAdjacentHTML('beforeend', linhaItem({}, true));
+    atualizarRemover();
+    lista.lastElementChild.querySelector('select').focus();
+  });
+}
+
+function baixarEstoque(itens, sinal) {
+  itens.forEach(i => {
+    const p = i.produtoId ? acharProduto(i.produtoId) : null;
+    if (p) p.qtd = Math.max(0, p.qtd - sinal * i.qtd);
+  });
+}
+
 function formVenda(id) {
   refrescarSheet = null;
   const v = id ? acharVenda(id) : null;
-  const opts = db.produtos.filter(p => p.qtd > 0).sort((a, b) => a.nome.localeCompare(b.nome))
-    .map(p => `<option value="${p.id}">${esc(p.nome)} (${p.qtd} un.)</option>`).join('');
-  const prodVenda = v?.produtoId ? acharProduto(v.produtoId) : null;
   abrirSheet(v ? 'Editar venda à vista' : 'Venda à vista', `
     <form id="fVenda" class="form">
-      ${!v && opts ? `<div class="grid2">
-        <label>Produto do estoque<select name="produto"><option value="">Nenhum</option>${opts}</select></label>
-        <label>Qtd<input name="qtdProd" type="number" min="1" value="1"></label>
-      </div>` : ''}
-      ${v && prodVenda ? `<p class="ajuda">Produto do estoque: <b>${esc(prodVenda.nome)}</b> (${v.qtd} un.)</p>` : ''}
-      <label>O que vendeu<input name="descricao" required value="${esc(v?.descricao)}" placeholder="Ex: AirPods Pro 2"></label>
+      ${blocoItens(v ? itensDe(v) : null)}
       <div class="grid2">
         <label>Valor recebido<input name="valor" inputmode="decimal" required value="${v ? fmtNum(v.valor) : ''}" placeholder="0,00"></label>
         <label>Data<input name="data" type="date" required value="${v?.data || hoje()}"></label>
       </div>
+      <p class="ajuda">O valor soma os produtos sozinho. Se der desconto, é só mudar.</p>
       <label>Forma de pagamento<select name="forma">${FORMAS.map(f => `<option ${(v?.forma || 'Pix') === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
       <label>Cliente (opcional)<input name="cliente" value="${esc(v?.cliente)}" placeholder="Nome do cliente"></label>
       <label>WhatsApp do cliente (para o comprovante)<input name="telefone" inputmode="tel" value="${esc(v?.telefone)}" placeholder="(84) 99999-9999"></label>
       ${camposExtras(v)}
-      ${!v && opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
       <button class="btn btn-primary btn-bloco">${v ? 'Salvar alterações' : 'Registrar venda'}</button>
-      ${v ? `<button type="button" class="btn btn-sec btn-bloco" data-acao="comprovanteVenda" data-id="${v.id}">${ICONE.zap}Ver comprovante</button>` : ''}
-      ${v ? `<button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirVenda" data-id="${v.id}">${ICONE.lixo}Excluir venda</button>` : ''}
+      ${v ? `<button type="button" class="btn btn-sec btn-bloco" data-acao="comprovanteVenda" data-id="${v.id}">${ICONE.zap}Ver comprovante</button>
+      <button type="button" class="btn btn-perigo btn-bloco" data-acao="excluirVenda" data-id="${v.id}">${ICONE.lixo}Excluir venda</button>` : ''}
     </form>`, s => {
     const f = $('#fVenda', s);
-    const preencher = () => {
-      const p = acharProduto(f.produto.value);
-      if (!p) return;
-      f.descricao.value = p.nome;
-      f.valor.value = fmtNum(p.venda * (parseInt(f.qtdProd.value) || 1));
-    };
-    if (f.produto) {
-      f.produto.addEventListener('change', preencher);
-      f.qtdProd.addEventListener('input', preencher);
-    }
+    ligarItens(f, f.valor);
     f.addEventListener('submit', ev => {
       ev.preventDefault();
+      const itens = lerItens(f);
+      if (!itens.length) return toast('Adicione pelo menos um produto');
       const valor = dinheiro(f.valor.value);
       if (valor <= 0) return toast('Informe o valor recebido');
-      const dados = { descricao: f.descricao.value.trim(), valor, data: f.data.value, forma: f.forma.value, cliente: f.cliente.value.trim(), telefone: f.telefone.value.trim(), garantia: f.garantia.value, obs: f.obs.value.trim() };
+      const dados = {
+        itens, descricao: descreverItens(itens), qtd: soma(itens.map(i => i.qtd)),
+        valor, data: f.data.value, forma: f.forma.value, cliente: f.cliente.value.trim(),
+        telefone: f.telefone.value.trim(), garantia: f.garantia.value, obs: f.obs.value.trim()
+      };
       if (v) {
+        baixarEstoque(itensDe(v), -1);
+        baixarEstoque(itens, 1);
+        delete v.produtoId;
         Object.assign(v, dados);
-      } else {
-        const nova = { id: uid(), criadoEm: new Date().toISOString(), qtd: 1, ...dados };
-        const prod = f.produto ? acharProduto(f.produto.value) : null;
-        if (prod) {
-          const q = parseInt(f.qtdProd.value) || 1;
-          prod.qtd = Math.max(0, prod.qtd - q);
-          nova.produtoId = prod.id;
-          nova.qtd = q;
-        }
-        db.vendas.unshift(nova);
         salvar();
+        fecharSheet();
         filtroCob = 'avista';
         irPara('cobrancas');
-        abrirComprovante('venda', nova.id, true);
+        toast('Venda atualizada');
         return;
       }
+      const nova = { id: uid(), criadoEm: new Date().toISOString(), ...dados };
+      baixarEstoque(itens, 1);
+      db.vendas.unshift(nova);
       salvar();
-      fecharSheet();
       filtroCob = 'avista';
       irPara('cobrancas');
-      toast('Venda atualizada');
+      abrirComprovante('venda', nova.id, true);
     });
   });
 }
@@ -621,12 +694,19 @@ function camposExtras(item) {
       <label>Detalhes do produto (opcional)<textarea name="obs" rows="2" placeholder="IMEI, número de série, cor, capacidade...">${esc(item?.obs)}</textarea></label>`;
 }
 
+function linhasItens(itens) {
+  if (itens.length === 1) {
+    const i = itens[0];
+    return [`*Produto:* ${i.nome}`, `*Quantidade:* ${i.qtd}`];
+  }
+  return ['*Produtos:*', ...itens.map(i => `${i.qtd}x ${i.nome}${i.valor ? ' - ' + brl(i.qtd * i.valor) : ''}`), ''];
+}
+
 function comprovanteVenda(v) {
   const linhas = [
     '*Comprovante de compra - MM Imports*', '',
     `Olá${v.cliente ? ', ' + primeiroNome(v.cliente) : ''}! Obrigado pela compra.`, '',
-    `*Produto:* ${v.descricao}`,
-    `*Quantidade:* ${v.qtd || 1}`,
+    ...linhasItens(itensDe(v)),
     `*Valor pago:* ${brl(v.valor)}`,
     `*Pagamento:* ${v.forma}`,
     `*Data da compra:* ${fmtData(v.data)}`,
@@ -642,8 +722,7 @@ function comprovanteDivida(d) {
   const linhas = [
     '*Comprovante de compra - MM Imports*', '',
     `Olá, ${primeiroNome(d.cliente)}! Obrigado pela compra.`, '',
-    `*Produto:* ${d.descricao || 'Compra'}`,
-    `*Quantidade:* ${d.qtd || 1}`,
+    ...linhasItens(itensDe(d)),
     `*Valor total:* ${brl(d.total)}`
   ];
   if (d.entrada) linhas.push(`*Entrada paga:* ${brl(d.entrada)}`);
@@ -684,17 +763,11 @@ function menuVenda() {
 
 function formDivida() {
   refrescarSheet = null;
-  const opts = db.produtos.filter(p => p.qtd > 0).sort((a, b) => a.nome.localeCompare(b.nome))
-    .map(p => `<option value="${p.id}">${esc(p.nome)} (${p.qtd} un.)</option>`).join('');
   abrirSheet('Nova venda a prazo', `
     <form id="fDiv" class="form">
       <label>Cliente<input name="cliente" required placeholder="Nome do cliente"></label>
       <label>WhatsApp<input name="telefone" inputmode="tel" placeholder="(84) 99999-9999"></label>
-      ${opts ? `<div class="grid2">
-        <label>Produto do estoque<select name="produto"><option value="">Nenhum</option>${opts}</select></label>
-        <label>Qtd<input name="qtdProd" type="number" min="1" value="1"></label>
-      </div>` : ''}
-      <label>O que comprou<input name="descricao" placeholder="Ex: iPhone 13 128GB"></label>
+      ${blocoItens()}
       <div class="grid2">
         <label>Valor total<input name="total" inputmode="decimal" required placeholder="0,00"></label>
         <label>Entrada<input name="entrada" inputmode="decimal" placeholder="0,00"></label>
@@ -703,9 +776,8 @@ function formDivida() {
         <label>Parcelas<input name="n" type="number" min="1" max="36" value="1" required></label>
         <label>1º pagamento<input name="venc" type="date" required value="${somarMeses(hoje(), 1)}"></label>
       </div>
-      ${camposExtras()}
       <p class="resumo" id="resDiv"></p>
-      ${opts ? '<p class="ajuda">Se escolher um produto do estoque, a quantidade é descontada automaticamente.</p>' : ''}
+      ${camposExtras()}
       <button class="btn btn-primary btn-bloco">Salvar venda</button>
     </form>`, s => {
     const f = $('#fDiv', s);
@@ -715,44 +787,31 @@ function formDivida() {
       const dia = f.venc.value ? parseISO(f.venc.value).getDate() : '';
       $('#resDiv', s).textContent = r ? `${n}x de ${brl(r / n)}${n > 1 ? ` · todo dia ${dia}` : ` · dia ${f.venc.value ? fmtData(f.venc.value) : ''}`}` : '';
     };
-    const preencher = () => {
-      const p = acharProduto(f.produto.value);
-      if (!p) return;
-      f.descricao.value = p.nome;
-      f.total.value = fmtNum(p.venda * (parseInt(f.qtdProd.value) || 1));
-      atualizar();
-    };
+    ligarItens(f, f.total, atualizar);
     f.addEventListener('input', atualizar);
-    if (f.produto) {
-      f.produto.addEventListener('change', preencher);
-      f.qtdProd.addEventListener('input', preencher);
-    }
     f.addEventListener('submit', ev => {
       ev.preventDefault();
+      const itens = lerItens(f);
+      if (!itens.length) return toast('Adicione pelo menos um produto');
       const total = dinheiro(f.total.value);
       const entrada = dinheiro(f.entrada.value);
       const n = Math.min(36, Math.max(1, parseInt(f.n.value) || 1));
       if (total <= 0) return toast('Informe o valor total');
-      if (entrada >= total) return toast('A entrada cobre o valor todo. Não há o que cobrar.');
+      if (entrada >= total) return toast('A entrada cobre o valor todo. Registre como venda à vista.');
       const d = {
         id: uid(),
         cliente: f.cliente.value.trim(),
         telefone: f.telefone.value.trim(),
-        descricao: f.descricao.value.trim(),
+        itens,
+        descricao: descreverItens(itens),
+        qtd: soma(itens.map(i => i.qtd)),
         total, entrada,
         criadoEm: hoje(),
         garantia: f.garantia.value,
         obs: f.obs.value.trim(),
-        qtd: 1,
         parcelas: gerarParcelas(total, entrada, n, f.venc.value)
       };
-      const prod = f.produto ? acharProduto(f.produto.value) : null;
-      if (prod) {
-        const q = parseInt(f.qtdProd.value) || 1;
-        prod.qtd = Math.max(0, prod.qtd - q);
-        d.produtoId = prod.id;
-        d.qtd = q;
-      }
+      baixarEstoque(itens, 1);
       db.dividas.unshift(d);
       salvar();
       filtroCob = 'aberto';
@@ -815,7 +874,7 @@ function formEditarDivida(id) {
     <form id="fEd" class="form">
       <label>Cliente<input name="cliente" required value="${esc(d.cliente)}"></label>
       <label>WhatsApp<input name="telefone" inputmode="tel" value="${esc(d.telefone)}"></label>
-      <label>O que comprou<input name="descricao" value="${esc(d.descricao)}"></label>
+      ${d.itens ? `<p class="ajuda">Produtos: <b>${esc(d.descricao)}</b></p>` : `<label>O que comprou<input name="descricao" value="${esc(d.descricao)}"></label>`}
       ${camposExtras(d)}
       <p class="rotulo">Parcelas</p>
       <p class="ajuda">Para remarcar um pagamento, mude a data da parcela.</p>
@@ -830,7 +889,7 @@ function formEditarDivida(id) {
       const f = ev.target;
       d.cliente = f.cliente.value.trim();
       d.telefone = f.telefone.value.trim();
-      d.descricao = f.descricao.value.trim();
+      if (f.descricao) d.descricao = f.descricao.value.trim();
       d.garantia = f.garantia.value;
       d.obs = f.obs.value.trim();
       d.parcelas.forEach((p, i) => {
@@ -1015,9 +1074,11 @@ const acoes = {
   editarVenda: ds => formVenda(ds.id),
   excluirVenda: ds => {
     const v = acharVenda(ds.id);
-    if (!v || !confirm(`Excluir a venda de ${v.descricao}?${v.produtoId ? ' A quantidade volta para o estoque.' : ''}`)) return;
-    const prod = v.produtoId ? acharProduto(v.produtoId) : null;
-    if (prod) prod.qtd += v.qtd || 1;
+    if (!v) return;
+    const itens = itensDe(v);
+    const temEstoque = itens.some(i => i.produtoId && acharProduto(i.produtoId));
+    if (!confirm(`Excluir a venda de ${v.descricao}?${temEstoque ? ' Os produtos voltam para o estoque.' : ''}`)) return;
+    baixarEstoque(itens, -1);
     db.vendas = db.vendas.filter(x => x.id !== ds.id);
     salvar();
     fecharSheet();
