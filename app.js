@@ -1049,3 +1049,9 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 render();
+
+setTimeout(() => {
+  const c = $('#carregando');
+  c.classList.add('saindo');
+  setTimeout(() => c.remove(), 500);
+}, 1700);
